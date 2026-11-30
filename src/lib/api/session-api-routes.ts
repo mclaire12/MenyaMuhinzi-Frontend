@@ -30,6 +30,8 @@ const SESSION_API_PREFIXES = [
   "teaching-materials",
   "admin/ussd/simulate",
   "admin/ivr/simulate",
+  "admin/ivr/voice-quiz-attempts",
+  "admin/ivr/speech",
 ] as const;
 
 const ROUTE = new RegExp(

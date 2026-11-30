@@ -1,3 +1,5 @@
+import { synthesizeSpeech } from "@/lib/basic-phone/simulator-api";
+
 /**
  * Mock IVR audio. A timer stands in for the telecom media stream; when an approved
  * recording URL exists it is played instead. Speech uses the browser voice only as a
@@ -10,6 +12,10 @@ export type PlaybackOptions = {
   url: string | null;
   onTick: (position: number) => void;
   onEnd: () => void;
+  /** Called when a WAV URL fails and timed subtitle playback takes over. */
+  onMediaFallback?: () => void;
+  /** Real media duration once metadata is available. */
+  onDuration?: (seconds: number) => void;
 };
 
 export class AudioPlayback {
@@ -24,9 +30,37 @@ export class AudioPlayback {
     if (options.url && typeof Audio !== "undefined") {
       this.element = new Audio(options.url);
       this.element.currentTime = this.position;
-      this.element.ontimeupdate = () => { this.position = this.element?.currentTime ?? this.position; options.onTick(this.position); };
+      this.element.onloadedmetadata = () => {
+        const mediaDuration = this.element?.duration;
+        if (mediaDuration && Number.isFinite(mediaDuration) && mediaDuration > 0) {
+          this.options = { ...this.options, duration: mediaDuration };
+          options.onDuration?.(mediaDuration);
+        }
+      };
+      this.element.ontimeupdate = () => {
+        this.position = this.element?.currentTime ?? this.position;
+        options.onTick(this.position);
+      };
       this.element.onended = () => options.onEnd();
+      // Missing demo WAV → fall back to timed subtitle playback.
+      this.element.onerror = () => {
+        this.element = null;
+        this.options.onMediaFallback?.();
+        this.playTimer();
+      };
     }
+  }
+
+  private playTimer() {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      this.position = Math.min(this.options.duration, this.position + 0.25 * this.options.speed);
+      this.options.onTick(this.position);
+      if (this.position >= this.options.duration) {
+        this.pause();
+        this.options.onEnd();
+      }
+    }, 250);
   }
 
   get current() {
@@ -38,17 +72,22 @@ export class AudioPlayback {
   }
 
   play() {
-    if (this.element) { void this.element.play(); return; }
-    if (this.timer) return;
-    this.timer = setInterval(() => {
-      this.position = Math.min(this.options.duration, this.position + 0.25 * this.options.speed);
-      this.options.onTick(this.position);
-      if (this.position >= this.options.duration) { this.pause(); this.options.onEnd(); }
-    }, 250);
+    if (this.element) {
+      void this.element.play().catch(() => {
+        this.element = null;
+        this.options.onMediaFallback?.();
+        this.playTimer();
+      });
+      return;
+    }
+    this.playTimer();
   }
 
   pause() {
-    if (this.element) { this.element.pause(); return; }
+    if (this.element) {
+      this.element.pause();
+      return;
+    }
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
@@ -65,11 +104,16 @@ export class AudioPlayback {
 
   destroy() {
     this.pause();
-    if (this.element) { this.element.ontimeupdate = null; this.element.onended = null; this.element = null; }
+    if (this.element) {
+      this.element.ontimeupdate = null;
+      this.element.onended = null;
+      this.element = null;
+    }
   }
 }
 
-export const browserVoiceAvailable = () => typeof window !== "undefined" && "speechSynthesis" in window;
+export const browserVoiceAvailable = () =>
+  typeof window !== "undefined" && "speechSynthesis" in window;
 
 export function speak(text: string, lang: "rw" | "en") {
   if (!browserVoiceAvailable()) return false;
@@ -83,4 +127,172 @@ export function speak(text: string, lang: "rw" | "en") {
 
 export function stopSpeaking() {
   if (browserVoiceAvailable()) window.speechSynthesis.cancel();
+}
+
+export type SpeechHandle = {
+  /** Stop speaking without running `onEnd` (e.g. the farmer pressed a key). */
+  cancel: () => void;
+  /** Stop speaking and continue as if the speech had finished. */
+  skip: () => void;
+};
+
+const estimateMs = (text: string) => Math.max(1200, text.length * 65);
+
+/**
+ * Browser voice fallback: speaks `text` sentence by sentence and calls `onEnd` once the
+ * whole prompt has been heard. Long utterances are split because some browsers stop after
+ * ~15 s. A watchdog per sentence keeps the call moving if the browser never fires `end`.
+ */
+function browserSpeakThen(text: string, lang: "rw" | "en", onEnd: () => void): SpeechHandle {
+  const chunks = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+  let done = false;
+  let watchdog: ReturnType<typeof setTimeout> | null = null;
+  const clear = () => {
+    if (watchdog) clearTimeout(watchdog);
+    watchdog = null;
+  };
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clear();
+    onEnd();
+  };
+  const handle: SpeechHandle = {
+    cancel: () => {
+      done = true;
+      clear();
+      if (browserVoiceAvailable()) window.speechSynthesis.cancel();
+    },
+    skip: () => {
+      const wasDone = done;
+      done = true;
+      clear();
+      if (browserVoiceAvailable()) window.speechSynthesis.cancel();
+      if (!wasDone) onEnd();
+    },
+  };
+  if (!chunks.length) {
+    watchdog = setTimeout(finish, 0);
+    return handle;
+  }
+  if (!browserVoiceAvailable()) {
+    watchdog = setTimeout(finish, estimateMs(text));
+    return handle;
+  }
+  window.speechSynthesis.cancel();
+  let index = 0;
+  const next = () => {
+    if (done) return;
+    if (index >= chunks.length) {
+      finish();
+      return;
+    }
+    const chunk = chunks[index++]!;
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    utterance.lang = lang === "en" ? "en-US" : "rw-RW";
+    utterance.rate = 0.95;
+    utterance.onend = next;
+    utterance.onerror = next;
+    clear();
+    watchdog = setTimeout(next, estimateMs(chunk) + 4000);
+    window.speechSynthesis.speak(utterance);
+  };
+  next();
+  return handle;
+}
+
+// ---- natural Kinyarwanda voice (Gemini, female) -----------------------------
+
+const naturalCache = new Map<string, Promise<string>>();
+let naturalOffUntil = 0;
+let lastSource: "ai" | "browser" | null = null;
+
+/** Which voice spoke last: the AI Kinyarwanda voice or the browser fallback. */
+export const lastVoiceSource = () => lastSource;
+
+function naturalUrl(text: string): Promise<string> {
+  const key = text.trim();
+  let pending = naturalCache.get(key);
+  if (!pending) {
+    pending = synthesizeSpeech(key).then(({ audioBase64, mimeType }) => {
+      const bytes = Uint8Array.from(atob(audioBase64), (char) => char.charCodeAt(0));
+      return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+    });
+    naturalCache.set(key, pending);
+    pending.catch(() => naturalCache.delete(key));
+  }
+  return pending;
+}
+
+/** Starts generating the voice for `text` early so it plays without waiting. */
+export function prefetchSpeech(text: string) {
+  if (!text.trim() || Date.now() < naturalOffUntil) return;
+  void naturalUrl(text).catch(() => undefined);
+}
+
+/**
+ * Speaks `text` with the AI female Kinyarwanda voice and calls `onEnd` when it has been
+ * heard. Falls back to the browser voice when the AI voice is unavailable (no key, error),
+ * and stops retrying the AI voice for a minute after a failure.
+ */
+export function speakThen(text: string, lang: "rw" | "en", onEnd: () => void): SpeechHandle {
+  let done = false;
+  let audio: HTMLAudioElement | null = null;
+  let fallback: SpeechHandle | null = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    onEnd();
+  };
+  const fallBackToBrowser = () => {
+    if (done || fallback) return;
+    lastSource = "browser";
+    fallback = browserSpeakThen(text, lang, finish);
+  };
+  const stopAll = () => {
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+    }
+    fallback?.cancel();
+    if (browserVoiceAvailable()) window.speechSynthesis.cancel();
+  };
+  const handle: SpeechHandle = {
+    cancel: () => {
+      done = true;
+      stopAll();
+    },
+    skip: () => {
+      const wasDone = done;
+      done = true;
+      stopAll();
+      if (!wasDone) onEnd();
+    },
+  };
+  if (!text.trim()) {
+    setTimeout(finish, 0);
+    return handle;
+  }
+  if (Date.now() < naturalOffUntil || typeof Audio === "undefined") {
+    fallBackToBrowser();
+    return handle;
+  }
+  naturalUrl(text)
+    .then((url) => {
+      if (done) return;
+      lastSource = "ai";
+      audio = new Audio(url);
+      audio.onended = finish;
+      audio.onerror = fallBackToBrowser;
+      void audio.play().catch(fallBackToBrowser);
+    })
+    .catch(() => {
+      naturalOffUntil = Date.now() + 60_000;
+      fallBackToBrowser();
+    });
+  return handle;
 }

@@ -10,6 +10,7 @@ import { USSD_CODE } from "@/lib/basic-phone/ussd";
 import {
   farmerEnrollmentsFor,
   listBasicPhoneFarmers,
+  listVoiceQuizAttempts,
 } from "@/lib/basic-phone/simulator-api";
 import { sessionGet } from "@/lib/api/session-api";
 
@@ -93,8 +94,9 @@ function PhoneTestPage() {
         <p className="eyebrow">IGIKORESHO CY'IGERAGEZA · SI URUBUGA RW'UMUHINZI</p>
         <h1>Telefoni isanzwe: USSD na IVR</h1>
         <p className="text-muted-foreground">
-          Iyi telefoni yigana USSD ({USSD_CODE}) n'ihamaagara rya IVR. Amasomo n'aho ageze biva ku
-          makuru nyayo ya serivisi (enrollments / progress), si ku mock.
+          Demo yuzuye: dial {USSD_CODE} → hitamo igihingwa n&apos;isomo → tegereza MenyaMuhinzi
+          iguhamagare → kanda <b>Akira</b> wumve isomo. Amasomo n&apos;aho ageze biva ku serivisi
+          nyayo.
         </p>
       </header>
 
@@ -209,6 +211,7 @@ function PhoneTestPage() {
           </section>
 
           <SavedProgress userId={farmerRow?.userId ?? null} />
+          <VoiceQuizHistory userId={farmerRow?.userId ?? null} />
         </aside>
       </div>
     </div>
@@ -277,6 +280,57 @@ function SavedProgress({ userId }: { userId: string | null }) {
             <li key={course.enrollmentId}>
               <b>{course.title}</b> · {course.completedLessons}/{course.totalLessons} ·{" "}
               {course.overallCompletionPercentage}%
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const triggerLabel = (trigger: string, heardPercent: number) =>
+  trigger === "AFTER_LESSON" ? "nyuma y'isomo" : `mu isomo (${heardPercent}%)`;
+
+/** Spoken assessments taken on the call (key 9): questions, the farmer's answers and score. */
+function VoiceQuizHistory({ userId }: { userId: string | null }) {
+  const attempts = useQuery({
+    queryKey: ["voice-quiz-attempts", userId],
+    enabled: !!userId,
+    queryFn: () => listVoiceQuizAttempts(userId!),
+  });
+  if (!userId) return null;
+  const rows = attempts.data ?? [];
+  return (
+    <section className="tool-card">
+      <h3>Isuzumabumenyi ryo mu ijwi (ryabitswe)</h3>
+      {attempts.isLoading ? (
+        <p className="sim-note">Birimo gufunguka…</p>
+      ) : attempts.isError ? (
+        <p className="sim-note">Ntibyashobotse gufungura amasuzuma.</p>
+      ) : !rows.length ? (
+        <p className="sim-note">Nta suzuma rirakorwa. Mu isomo kanda 9.</p>
+      ) : (
+        <ul className="tool-list">
+          {rows.slice(0, 5).map((row) => (
+            <li key={row.id}>
+              <details>
+                <summary>
+                  <b>{row.lesson?.title ?? "Isomo"}</b> · {row.correctAnswers}/{row.totalQuestions}{" "}
+                  · {row.percentage}% · {triggerLabel(row.trigger, row.heardPercent)}
+                </summary>
+                <ol className="tool-steps">
+                  {row.items.map((item, index) => (
+                    <li key={index}>
+                      <p>{item.question}</p>
+                      <p className="sim-note">
+                        {item.correct ? "✔" : "✘"} {item.answer ?? "(nta gisubizo)"}
+                        <br />
+                        Igisubizo: {item.expected}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              </details>
             </li>
           ))}
         </ul>

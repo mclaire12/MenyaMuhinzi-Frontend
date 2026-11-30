@@ -1,0 +1,540 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Volume2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { PhoneFrame } from "@/components/basic-phone/phone-frame";
+import { VoicePanel } from "@/components/basic-phone/voice-panel";
+import { sampleQuestions, transcribe } from "@/lib/basic-phone/answers";
+import {
+  AudioPlayback,
+  lastVoiceSource,
+  prefetchSpeech,
+  speakThen,
+  stopSpeaking,
+  type SpeechHandle,
+} from "@/lib/basic-phone/audio";
+import { IVR_CALLER_NAME } from "@/lib/basic-phone/ivr";
+import {
+  clock,
+  partAtTime,
+  timeLessonParts,
+  type LessonPlaybackPayload,
+} from "@/lib/basic-phone/lesson-playback";
+import {
+  simulateIvr,
+  speechStatus,
+  type IvrCallPhase,
+  type IvrCallView,
+  type IvrSimulateResult,
+} from "@/lib/basic-phone/simulator-api";
+import { recordingToWavBase64, type Recording } from "@/lib/basic-phone/voice";
+import { sessionErrorMessage } from "@/lib/api/session-api";
+
+const phaseLabel: Record<IvrCallPhase, string> = {
+  playing: "Isomo rirakina",
+  confirm: "Turakubaza",
+  asking: "Baza ikibazo cyawe",
+  "ask-more": "Hari ikindi kibazo?",
+  "quiz-question": "Isuzumabumenyi",
+  "after-lesson": "Isomo rirangiye",
+  working: "Tegereza…",
+  ended: "Ikiganiro kirarangiye",
+};
+
+const YES_NO_SAMPLES = ["Yego", "Oya", "Yigo", "Hoya", "Yes", "No"];
+const LESSON_KEYS = ["8", "9", "0", "#"];
+
+type LogLine = { who: "mm" | "farmer"; text: string };
+
+type Props = {
+  phone: string;
+  first: IvrSimulateResult;
+  speed: number;
+  onHangUp: (message: string) => void;
+};
+
+/**
+ * The farmer's side of the MenyaMuhinzi call after "Akira": everything the system says is
+ * spoken, and the farmer answers only with the keypad or their voice. The backend decides
+ * what happens next; this component plays the voice, the lesson audio and the silence timers.
+ */
+export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
+  const queryClient = useQueryClient();
+  const [sessionId, setSessionId] = useState(first.telephonySessionId);
+  const [call, setCall] = useState<IvrCallView | undefined>(first.call);
+  const [playback, setPlayback] = useState<LessonPlaybackPayload | undefined>(first.lessonPlayback);
+  const [turn, setTurn] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [position, setPosition] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [mediaDuration, setMediaDuration] = useState<number | null>(null);
+  const [browserVoice, setBrowserVoice] = useState(false);
+  const [hint, setHint] = useState("");
+  const [log, setLog] = useState<LogLine[]>(() =>
+    first.call?.speech ? [{ who: "mm", text: first.call.speech }] : [],
+  );
+
+  const player = useRef<AudioPlayback | null>(null);
+  const speech = useRef<SpeechHandle | null>(null);
+  const durations = useRef<Record<string, number>>({});
+  const speedRef = useRef(speed);
+  const lastSubtitle = useRef("");
+  const partSpeech = useRef<SpeechHandle | null>(null);
+  const ended = useRef(false);
+  const voice = useQuery({
+    queryKey: ["ivr-speech-status"],
+    queryFn: speechStatus,
+    staleTime: 60_000,
+  });
+
+  const duration =
+    mediaDuration ??
+    (playback ? (durations.current[playback.lessonId] ?? playback.durationSeconds) : 0);
+  const timedParts = useMemo(
+    () => (playback ? timeLessonParts(playback.parts, duration || playback.durationSeconds) : []),
+    [playback, duration],
+  );
+  const currentPart = timedParts.length ? partAtTime(timedParts, position) : null;
+  const heardPartIndex = currentPart ? Math.max(0, timedParts.indexOf(currentPart)) : 0;
+  const pct = duration ? Math.min(100, (position / duration) * 100) : 0;
+
+  // ---- lesson audio -------------------------------------------------------
+  const stopLesson = useCallback(() => {
+    player.current?.destroy();
+    player.current = null;
+    partSpeech.current?.cancel();
+    partSpeech.current = null;
+    setPlaying(false);
+    stopSpeaking();
+  }, []);
+
+  useEffect(() => {
+    speedRef.current = speed;
+    player.current?.setSpeed(speed);
+  }, [speed]);
+
+  useEffect(
+    () => () => {
+      player.current?.destroy();
+      speech.current?.cancel();
+      stopSpeaking();
+    },
+    [],
+  );
+
+  // ---- talking to the backend --------------------------------------------
+  const send = useCallback(
+    async (
+      input: {
+        digits?: string;
+        spokenText?: string;
+        event?: "no-input" | "lesson-ended";
+        audio?: { base64: string; mimeType: string };
+      },
+      label: string,
+    ) => {
+      if (busy || ended.current || !call) return;
+      speech.current?.cancel();
+      setSpeaking(false);
+      setCountdown(null);
+      setHint("");
+      const wasPlaying = call.phase === "playing";
+      const at = player.current?.current ?? position;
+      const fraction =
+        input.event === "lesson-ended"
+          ? 1
+          : duration > 0
+            ? Math.min(1, Math.max(0, at / duration))
+            : 0;
+      if (wasPlaying) stopLesson();
+      setLog((lines) => [...lines, { who: "farmer", text: label }]);
+      setBusy(true);
+      try {
+        const result = await simulateIvr({
+          phoneNumber: phone,
+          telephonySessionId: sessionId || undefined,
+          digits: input.digits ?? "",
+          spokenText: input.spokenText,
+          spokenAudioBase64: input.audio?.base64,
+          spokenAudioMimeType: input.audio?.mimeType,
+          event: input.event,
+          ...(wasPlaying ? { positionFraction: fraction, heardPartIndex } : {}),
+        });
+        setSessionId(result.telephonySessionId);
+        if (result.heardText !== undefined) {
+          // Show what the AI understood from the recording in place of "(ijwi)".
+          const heard = result.heardText ? `🎤 “${result.heardText}”` : "🎤 (ntitwumvise neza)";
+          setLog((lines) => [...lines.slice(0, -1), { who: "farmer", text: heard }]);
+        }
+        if (result.lessonPlayback) {
+          if (result.lessonPlayback.lessonId !== playback?.lessonId) {
+            setMediaDuration(durations.current[result.lessonPlayback.lessonId] ?? null);
+            setPosition(0);
+          }
+          setPlayback(result.lessonPlayback);
+        }
+        if (!result.call) {
+          ended.current = true;
+          onHangUp(result.message || "Ikiganiro cyarangiye.");
+          return;
+        }
+        if (
+          call.phase === "quiz-question" ||
+          result.call.phase === "after-lesson" ||
+          result.call.phase === "ended"
+        ) {
+          void queryClient.invalidateQueries({ queryKey: ["voice-quiz-attempts"] });
+          void queryClient.invalidateQueries({ queryKey: ["phone-progress"] });
+        }
+        setCall(result.call);
+        setLog((lines) => [
+          ...lines,
+          { who: "mm", text: result.call!.speech || "▶ isomo rirakomeza" },
+        ]);
+        setTurn((value) => value + 1);
+      } catch (error) {
+        ended.current = true;
+        onHangUp(sessionErrorMessage(error, "Ihamagara ryahagaze. Ongera ugerageze."));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      busy,
+      call,
+      duration,
+      heardPartIndex,
+      onHangUp,
+      phone,
+      playback?.lessonId,
+      position,
+      queryClient,
+      sessionId,
+      stopLesson,
+    ],
+  );
+  const sendRef = useRef(send);
+  sendRef.current = send;
+
+  const startLesson = useCallback(
+    (fraction: number) => {
+      if (!playback) return;
+      player.current?.destroy();
+      const lessonId = playback.lessonId;
+      const known = durations.current[lessonId];
+      const length = known ?? playback.durationSeconds;
+      const startAt = Math.max(0, Math.min(length, fraction * length));
+      lastSubtitle.current = "";
+      setBrowserVoice(!playback.audioUrl);
+      setPosition(startAt);
+      const next = new AudioPlayback({
+        duration: length,
+        startAt,
+        speed: speedRef.current,
+        url: playback.audioUrl,
+        onMediaFallback: () => setBrowserVoice(true),
+        onDuration: (seconds) => {
+          durations.current[lessonId] = seconds;
+          setMediaDuration(seconds);
+          // The estimate differed from the real recording: land on the same share of it.
+          if (!known && fraction > 0) next.seek(fraction * seconds);
+        },
+        onTick: (at) => setPosition(at),
+        onEnd: () => {
+          setPlaying(false);
+          void sendRef.current({ event: "lesson-ended" }, "■ isomo rirangiye");
+        },
+      });
+      player.current = next;
+      next.play();
+      setPlaying(true);
+    },
+    [playback],
+  );
+  const startLessonRef = useRef(startLesson);
+  startLessonRef.current = startLesson;
+
+  // ---- every new turn: speak, then play / wait for an answer ------------
+  useEffect(() => {
+    if (!call || busy) return;
+    stopLesson();
+    setSpeaking(Boolean(call.speech));
+    const handle = speakThen(call.speech, "rw", () => {
+      setSpeaking(false);
+      if (call.phase === "playing") {
+        startLessonRef.current(call.resumeAt ?? 0);
+      } else if (call.phase === "ended") {
+        ended.current = true;
+        onHangUp("Ikiganiro cyarangiye. Murakoze kwiga na MenyaMuhinzi!");
+      } else if (call.noInputTimeoutSec) {
+        setCountdown(call.noInputTimeoutSec);
+      }
+    });
+    speech.current = handle;
+    return () => handle.cancel();
+    // Only a new backend turn restarts the voice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turn]);
+
+  // ---- silence timer ------------------------------------------------------
+  useEffect(() => {
+    if (countdown === null || busy) return;
+    if (countdown <= 0) {
+      setCountdown(null);
+      void sendRef.current({ event: "no-input" }, "… (nta gisubizo)");
+      return;
+    }
+    const timer = setTimeout(
+      () => setCountdown((value) => (value === null ? null : value - 1)),
+      1000,
+    );
+    return () => clearTimeout(timer);
+  }, [countdown, busy]);
+
+  // ---- lessons without a recording: the AI voice reads each part, and the -
+  // ---- lesson moves to the next part when the voice has finished ---------
+  useEffect(() => {
+    if (!playing || !browserVoice || !currentPart) return;
+    const key = `${heardPartIndex}:${currentPart.text}`;
+    if (lastSubtitle.current === key) return;
+    lastSubtitle.current = key;
+    const nextPart = timedParts[heardPartIndex + 1];
+    if (nextPart) prefetchSpeech(nextPart.text);
+    player.current?.pause();
+    partSpeech.current?.cancel();
+    partSpeech.current = speakThen(currentPart.text, "rw", () => {
+      const current = player.current;
+      if (!current) return;
+      current.seek(nextPart ? nextPart.start : duration);
+      current.play();
+    });
+  }, [playing, browserVoice, currentPart, heardPartIndex, timedParts, duration]);
+
+  // ---- farmer input -------------------------------------------------------
+  function press(key: string) {
+    if (!call || busy) return;
+    const allowed =
+      call.phase === "playing" ? LESSON_KEYS : [...call.keys.map((item) => item.key), "#"];
+    if (!allowed.includes(key)) {
+      setHint(
+        call.phase === "playing"
+          ? "Mu isomo: 8 baza · 9 isuzuma · 0 subiramo · # soza"
+          : `Kanda: ${call.keys
+              .filter((item) => item.key !== "🎤")
+              .map((item) => item.key)
+              .join(", ")} cyangwa vuga`,
+      );
+      return;
+    }
+    void send({ digits: key }, `⌨ ${key}`);
+  }
+
+  /** The recording itself is sent; the AI transcribes the Kinyarwanda on the service. */
+  async function sendVoice(recording: Recording) {
+    if (!call || busy) return;
+    setCountdown(null);
+    try {
+      const audio = await recordingToWavBase64(recording);
+      await send({ audio }, "🎤 (ijwi rirumvwa…)");
+    } catch {
+      setHint("Ijwi ntiryashoboye koherezwa. Ongera uvuge.");
+    }
+  }
+
+  async function answerByVoice(text: string, recording: Recording | null) {
+    if (!call || busy) return;
+    try {
+      const transcript = await transcribe(recording, text);
+      await send({ spokenText: transcript.text }, `🎤 “${transcript.text}”`);
+    } catch {
+      setHint("Andika ibyo umuhinzi yavuze mbere yo kohereza.");
+    }
+  }
+
+  function hangUp() {
+    if (ended.current) return;
+    ended.current = true;
+    const at = player.current?.current ?? position;
+    stopLesson();
+    speech.current?.cancel();
+    // Tell the service the farmer hung up so the listening position is saved.
+    void simulateIvr({
+      phoneNumber: phone,
+      telephonySessionId: sessionId || undefined,
+      digits: "#",
+      ...(call?.phase === "playing" && duration
+        ? { positionFraction: Math.min(1, at / duration), heardPartIndex }
+        : {}),
+    }).catch(() => undefined);
+    onHangUp("Wahagaritse ikiganiro. Aho wari ugeze harabitswe.");
+  }
+
+  const voiceMode = call && !busy && (call.expect === "yes-no" || call.expect === "speech");
+  const voiceTitle =
+    call?.phase === "asking"
+      ? "Baza ikibazo cyawe mu ijwi"
+      : call?.phase === "quiz-question"
+        ? `Subiza ikibazo cya ${call.quiz?.index ?? 1}/${call.quiz?.total ?? 1} mu ijwi`
+        : "Subiza: yego cyangwa oya";
+
+  return (
+    <div className="phone-stage">
+      <PhoneFrame
+        status={`IVR · ${call ? phaseLabel[call.phase] : "…"}`}
+        onKey={press}
+        onRed={hangUp}
+        redLabel="Hagarika ikiganiro"
+      >
+        <div className="ivr-screen" role="dialog" aria-label="Ihamagara rya MenyaMuhinzi">
+          <p className="ivr-caller">{IVR_CALLER_NAME}</p>
+          {playback && <p className="ivr-sub">{playback.title}</p>}
+          {playback && (
+            <>
+              <div className="ivr-bar" aria-hidden>
+                <span style={{ width: `${pct}%` }} />
+              </div>
+              <p className="ivr-time">
+                {clock(position)} / {clock(duration)}
+              </p>
+            </>
+          )}
+          <p className="ivr-state">
+            {busy ? "Tegereza gato…" : call ? phaseLabel[call.phase] : "…"}
+            {call?.quiz ? ` · ${call.quiz.index}/${call.quiz.total}` : ""}
+          </p>
+          {playing && currentPart ? (
+            <>
+              <p className="ivr-part-title">{currentPart.title}</p>
+              <p className="ivr-line">“{currentPart.text}”</p>
+            </>
+          ) : (
+            call?.speech && (
+              <p className={`ivr-line call-speech${speaking ? " is-speaking" : ""}`}>
+                {speaking && <Volume2 aria-hidden className="call-speaker" />}
+                {call.speech}
+              </p>
+            )
+          )}
+          {countdown !== null && !busy && (
+            <p className="call-countdown" aria-live="polite">
+              Tegereza igisubizo: {countdown}s
+            </p>
+          )}
+          {hint && <p className="ivr-notice">{hint}</p>}
+          {call && call.keys.length > 0 && (
+            <ul className="call-keys" aria-label="Utubuto">
+              {call.keys.map((item) => (
+                <li key={item.key}>
+                  <b>{item.key}</b> {item.label}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </PhoneFrame>
+
+      <div className="phone-tools">
+        {voiceMode && (
+          <VoicePanel
+            key={turn}
+            title={voiceTitle}
+            prompt={
+              call.expect === "yes-no"
+                ? "Vuga “yego” cyangwa “oya” (cyangwa ukande 1 / 2 kuri telefoni). Utavuze mu masegonda make, isomo rirakomeza."
+                : "Fata amajwi, hanyuma wandike ibyo umuhinzi yavuze (mock transcription)."
+            }
+            samples={
+              call.expect === "yes-no"
+                ? YES_NO_SAMPLES
+                : call.phase === "asking"
+                  ? sampleQuestions
+                  : []
+            }
+            busy={busy}
+            submitLabel={
+              call.expect === "yes-no"
+                ? "Ohereza igisubizo"
+                : call.phase === "asking"
+                  ? "Ohereza ikibazo"
+                  : "Ohereza igisubizo"
+            }
+            placeholder={call.expect === "yes-no" ? "Yego / Oya" : undefined}
+            onActivity={() => setCountdown(null)}
+            onSubmit={(text, recording) => void answerByVoice(text, recording)}
+            onSendVoice={(recording) => void sendVoice(recording)}
+          />
+        )}
+        <section className="tool-card">
+          <h3>Ihamagara rya IVR (ijwi + utubuto gusa)</h3>
+          <dl className="tool-facts">
+            <dt>Imiterere</dt>
+            <dd>{busy ? "Turimo gutegura…" : call ? phaseLabel[call.phase] : "—"}</dd>
+            <dt>Ijwi</dt>
+            <dd>
+              {speaking
+                ? "MenyaMuhinzi iravuga…"
+                : playing
+                  ? browserVoice
+                    ? "Isomo risomwa n'ijwi rya AI"
+                    : "Isomo (WAV)"
+                  : "—"}
+            </dd>
+            <dt>Ijwi rya AI</dt>
+            <dd>
+              {voice.data?.configured
+                ? `Gemini · ${voice.data.voice} (umugore)${lastVoiceSource() === "browser" ? " · ubu hakoreshejwe ijwi rya mudasobwa" : ""}`
+                : voice.isLoading
+                  ? "…"
+                  : "Ntirishyizweho (GEMINI_API_KEY) · ijwi rya mudasobwa"}
+            </dd>
+            {playback && (
+              <>
+                <dt>Aho ugeze</dt>
+                <dd>
+                  {clock(position)} / {clock(duration)} ({Math.round(pct)}%) · igice{" "}
+                  {heardPartIndex + 1}/{timedParts.length}
+                </dd>
+              </>
+            )}
+            <dt>Session</dt>
+            <dd className="truncate">{sessionId || "—"}</dd>
+          </dl>
+          <div className="tool-row flex flex-wrap gap-2">
+            {speaking && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => speech.current?.skip()}
+              >
+                Simbuka ijwi (igerageza)
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="destructive" onClick={hangUp}>
+              Hagarika ikiganiro
+            </Button>
+          </div>
+          <p className="sim-note">
+            Mu isomo kanda 8 (baza), 9 (isuzumabumenyi) cyangwa 0 (subiramo). Nyuma y&apos;isomo: 0,
+            8, 9, 1 (isomo rikurikira) cyangwa # (soza).
+          </p>
+        </section>
+        <section className="tool-card">
+          <h3>Ibivugwa mu kiganiro</h3>
+          <ol className="call-log">
+            {log.slice(-14).map((line, index) => (
+              <li
+                key={`${index}-${line.text.slice(0, 12)}`}
+                className={line.who === "mm" ? "from-mm" : "from-farmer"}
+              >
+                <span>{line.who === "mm" ? "🔊 MenyaMuhinzi" : "👤 Umuhinzi"}</span> {line.text}
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
+    </div>
+  );
+}

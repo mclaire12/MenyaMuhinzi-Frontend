@@ -1,18 +1,72 @@
 import { sessionApi, sessionGet, sessionGetAll } from "@/lib/api/session-api";
+import type { LessonPlaybackPayload } from "@/lib/basic-phone/lesson-playback";
 import type { BackendEnrollment } from "@/lib/learning/backend";
 
 export interface UssdSimulateResult {
-  sessionId: string;
+  /** BFF-safe id (generic sessionId is stripped by the portal). */
+  telephonySessionId: string;
   message: string;
   continueSession: boolean;
   farmer: { id: string; phoneNumber: string; fullName?: string } | null;
+  startIvrCall?: { courseId: string; lessonId: string };
+}
+
+/** In-lesson call view from the backend: what to say, what input to wait for, and for how long. */
+export type IvrCallPhase =
+  | "playing"
+  | "confirm"
+  | "asking"
+  | "ask-more"
+  | "quiz-question"
+  | "after-lesson"
+  | "working"
+  | "ended";
+
+export interface IvrCallView {
+  phase: IvrCallPhase;
+  speech: string;
+  expect: "none" | "digit" | "yes-no" | "speech";
+  noInputTimeoutSec?: number;
+  /** Lesson position to resume from (0..1). */
+  resumeAt?: number;
+  confirm?: "ask" | "quiz" | "repeat";
+  quiz?: { index: number; total: number };
+  keys: { key: string; label: string }[];
+}
+
+export interface VoiceQuizAttemptRow {
+  id: string;
+  lessonId: string;
+  trigger: "DURING_LESSON" | "AFTER_LESSON";
+  heardPercent: number;
+  totalQuestions: number;
+  correctAnswers: number;
+  percentage: number;
+  items: {
+    question: string;
+    expected: string;
+    answer: string | null;
+    correct: boolean;
+    feedback: string;
+  }[];
+  createdAt: string;
+  lesson?: { title: string } | null;
 }
 
 export interface IvrSimulateResult {
-  sessionId: string;
+  telephonySessionId: string;
   message: string;
   continueSession: boolean;
   audioUnavailable: boolean;
+  awaitSpokenText?: boolean;
+  /** Voice lesson + subtitle parts after Akira / play-lesson. */
+  lessonPlayback?: LessonPlaybackPayload;
+  /** Speakable ask/quiz reply (without keypad footer). */
+  voiceReply?: string;
+  /** Structured in-lesson call (after Akira). */
+  call?: IvrCallView;
+  /** What the service understood from the recording (null = nothing understood). */
+  heardText?: string | null;
   farmer: { id: string; phoneNumber: string; fullName?: string } | null;
 }
 
@@ -36,17 +90,70 @@ export async function listBasicPhoneFarmers(): Promise<BasicPhoneFarmerRow[]> {
 export async function simulateUssd(input: {
   phoneNumber: string;
   text?: string;
-  sessionId?: string;
+  telephonySessionId?: string;
 }): Promise<UssdSimulateResult> {
-  return sessionApi<UssdSimulateResult>("POST", "admin/ussd/simulate", { body: input });
+  const raw = await sessionApi<UssdSimulateResult & { sessionId?: string }>(
+    "POST",
+    "admin/ussd/simulate",
+    { body: input },
+  );
+  return {
+    ...raw,
+    telephonySessionId: raw.telephonySessionId || raw.sessionId || "",
+  };
 }
 
 export async function simulateIvr(input: {
   phoneNumber: string;
-  digits?: string;
-  sessionId?: string;
+  digits?: string | undefined;
+  telephonySessionId?: string | undefined;
+  spokenText?: string | undefined;
+  startLesson?: { courseId: string; lessonId: string } | undefined;
+  /** Phone event instead of a key: silence after a prompt, or the lesson audio ended. */
+  event?: "no-input" | "lesson-ended" | undefined;
+  /** Lesson position (0..1) when the key/event happened. */
+  positionFraction?: number | undefined;
+  /** Subtitle part reached when the key/event happened. */
+  heardPartIndex?: number | undefined;
+  /** Farmer's recorded voice (base64 WAV); the service transcribes it to Kinyarwanda text. */
+  spokenAudioBase64?: string | undefined;
+  spokenAudioMimeType?: string | undefined;
 }): Promise<IvrSimulateResult> {
-  return sessionApi<IvrSimulateResult>("POST", "admin/ivr/simulate", { body: input });
+  const raw = await sessionApi<IvrSimulateResult & { sessionId?: string }>(
+    "POST",
+    "admin/ivr/simulate",
+    { body: input },
+  );
+  return {
+    ...raw,
+    telephonySessionId: raw.telephonySessionId || raw.sessionId || "",
+  };
+}
+
+export interface SpeechStatus {
+  configured: boolean;
+  tts: string | null;
+  text: string | null;
+  voice: string;
+}
+
+/** Whether the Kinyarwanda AI voice (Gemini) is configured on the service. */
+export function speechStatus(): Promise<SpeechStatus> {
+  return sessionGet<SpeechStatus>("admin/ivr/speech/status");
+}
+
+/** Female Kinyarwanda voice for `text`, as base64 WAV. Throws when the voice is unavailable. */
+export function synthesizeSpeech(text: string) {
+  return sessionApi<{ audioBase64: string; mimeType: string; voice: string }>(
+    "POST",
+    "admin/ivr/speech/synthesize",
+    { body: { text } },
+  );
+}
+
+/** Spoken assessments kept from IVR calls (admin: any farmer; basic-phone farmer: own). */
+export async function listVoiceQuizAttempts(userId: string): Promise<VoiceQuizAttemptRow[]> {
+  return sessionGet<VoiceQuizAttemptRow[]>("admin/ivr/voice-quiz-attempts", { userId });
 }
 
 export async function farmerEnrollmentsFor(userId: string): Promise<BackendEnrollment[]> {

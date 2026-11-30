@@ -527,11 +527,26 @@ main:has(.baza-shell) { padding-bottom: 0; }
 .ivr-answer { white-space: pre-line; }
 .ivr-bar { height: 6px; border-radius: 6px; background: oklch(0.8 0.04 130); overflow: hidden; }
 .ivr-bar span { display: block; height: 100%; background: var(--primary); }
+.ivr-time { font-variant-numeric: tabular-nums; opacity: .85; }
+.ivr-state { font-weight: 600; }
+.ivr-part-title { font-size: .85rem; font-weight: 600; color: oklch(0.35 0.05 140); }
+.ivr-line { white-space: pre-wrap; }
 .ivr-options { display: grid; gap: 2px; }
 .ivr-ok { color: #1f6b30; }
 .ivr-bad { color: var(--destructive); }
 .ivr-notice { padding: 4px 6px; border-radius: 6px; background: white; }
 .ivr-keys { margin-top: 4px; opacity: .8; }
+.call-speech { display: block; padding: 6px 8px; border-radius: 8px; background: white; }
+.call-speech.is-speaking { outline: 2px solid var(--primary); }
+.call-speaker { display: inline; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; color: var(--primary); }
+.call-countdown { font-weight: 600; font-variant-numeric: tabular-nums; color: oklch(0.45 0.12 60); }
+.call-keys { display: grid; gap: 2px; margin-top: 4px; font-size: .85rem; }
+.call-keys b { display: inline-grid; place-items: center; min-width: 20px; margin-right: 4px; border-radius: 4px; background: oklch(0.42 0.015 90); color: white; }
+.call-log { display: grid; gap: 6px; max-height: 320px; overflow-y: auto; font-size: .875rem; }
+.call-log li { padding: 6px 8px; border-radius: 8px; white-space: pre-line; }
+.call-log li span { display: block; font-size: .75rem; font-weight: 600; color: var(--muted-foreground); }
+.call-log .from-mm { background: var(--accent); color: var(--accent-foreground); }
+.call-log .from-farmer { justify-self: end; border: 1px solid var(--border); }
 .tool-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .tool-card h4 { margin-top: 4px; }
 .tool-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
