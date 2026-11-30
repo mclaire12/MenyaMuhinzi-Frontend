@@ -340,6 +340,12 @@ export function createBackendClient(options: BackendClientOptions = {}) {
       return payload ?? null;
     },
 
+    /** Unauthenticated GET (public catalogue). Still sends the BFF shared secret. */
+    async publicGet(pathWithQuery: string): Promise<unknown> {
+      const { payload } = await request(pathWithQuery, { method: "GET" });
+      return payload ?? null;
+    },
+
     /** Downloads a file (e.g. the group-members Excel template) as bytes. */
     async adminDownload(
       accessToken: string,

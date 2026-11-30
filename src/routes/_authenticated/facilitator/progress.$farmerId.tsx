@@ -1,51 +1,130 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { FarmerType, FollowUpPill, LearnerStatusPill } from "@/components/facilitator/progress-ui";
-import { PageHead, useFacilitator } from "@/components/facilitator/shell";
-import { Bar, CropTag, Empty, formatDate, formatDateTime, Panel, Stat } from "@/components/facilitator/ui";
+import { useQuery } from "@tanstack/react-query";
+import { PageHead } from "@/components/facilitator/shell";
+import { Empty, Panel, Stat } from "@/components/facilitator/ui";
 import { Button } from "@/components/ui/button";
-import { farmerHistory } from "@/lib/mock/services/farmers";
-import { canViewLearner, farmerProgress } from "@/lib/mock/services/group-progress";
-import { canManageGroup } from "@/lib/mock/services/groups";
+import { sessionGet, sessionGetAll } from "@/lib/api/session-api";
 
-export const Route = createFileRoute("/_authenticated/facilitator/progress/$farmerId")({ component: FarmerProgressPage });
+export const Route = createFileRoute("/_authenticated/facilitator/progress/$farmerId")({
+  component: FarmerProgressPage,
+});
+
+interface EnrollmentRow {
+  id: string;
+  userId: string;
+  courseId: string;
+  status: string;
+  enrolledAt: string;
+  course?: { id: string; title: string };
+}
+
+interface ProgressRollup {
+  completedLessons: number;
+  totalLessons: number;
+  overallCompletionPercentage: number;
+}
 
 function FarmerProgressPage() {
   const { farmerId } = Route.useParams();
-  const { facilitator, state } = useFacilitator();
-  const farmer = state.farmers.find((item) => item.id === farmerId);
-  if (!farmer || !canViewLearner(state, facilitator.id, farmer.id)) return <PageHead title="Farmer not available" text="This farmer is not in one of your groups."><Button asChild variant="outline"><Link to="/facilitator/progress">Back to progress</Link></Button></PageHead>;
-  const row = farmerProgress(state, farmer);
-  const history = farmerHistory(state, farmer.id);
-  const groups = row.groups.filter((group) => canManageGroup(group, facilitator.id));
-  return <>
-    <Link to="/facilitator/progress" className="text-sm font-bold text-primary">Back to Group Learning Progress</Link>
-    <PageHead title={farmer.name} text={`${farmer.phone} · ${farmer.village}, ${farmer.cell}, ${farmer.sector}, ${farmer.district}`}>
-      <FarmerType channel={farmer.channel} />
-      <LearnerStatusPill status={row.status} />
-      <FollowUpPill value={row.followUp} />
-    </PageHead>
-    {farmer.channel === "basic_phone" && <p className="admin-banner">Basic-phone farmer: learns by USSD and voice calls, with no web portal access. Lessons below include their USSD and IVR activity.</p>}
-    <div className="admin-stats">
-      <Stat label="Enrolled courses" value={row.enrolled} />
-      <Stat label="Lessons completed" value={row.completedLessons} />
-      <Stat label="Overall progress" value={`${row.progressPct}%`} />
-      <Stat label="Assessment average" value={row.averageScore === null ? "—" : `${row.averageScore}%`} />
-    </div>
-    <div className="fac-grid">
+  const farmer = useQuery({
+    queryKey: ["facilitator-farmer", farmerId],
+    queryFn: () =>
+      sessionGet<{
+        userId: string;
+        fullName: string;
+        phoneNumber: string;
+        farmerType: string;
+        location: { district: string; sector: string | null } | null;
+      }>(`farmers/${farmerId}`),
+  });
+  const enrollments = useQuery({
+    queryKey: ["facilitator-farmer-enrollments", farmerId],
+    queryFn: () => sessionGetAll<EnrollmentRow>("enrollments", { userId: farmerId }),
+  });
+
+  const progress = useQuery({
+    queryKey: ["facilitator-farmer-progress", farmerId, enrollments.data?.map((e) => e.id).join(",")],
+    enabled: !!enrollments.data?.length,
+    queryFn: async () => {
+      const rows: { enrollment: EnrollmentRow; progress: ProgressRollup | null }[] = [];
+      for (const enrollment of enrollments.data ?? []) {
+        try {
+          const rollup = await sessionGet<ProgressRollup>(`enrollments/${enrollment.id}/progress`);
+          rows.push({ enrollment, progress: rollup });
+        } catch {
+          rows.push({ enrollment, progress: null });
+        }
+      }
+      return rows;
+    },
+  });
+
+  if (farmer.isLoading || enrollments.isLoading) {
+    return (
+      <div className="fac-loading" role="status">
+        Loading…
+      </div>
+    );
+  }
+
+  if (farmer.isError || !farmer.data) {
+    return (
+      <PageHead title="Farmer not available" text="This farmer could not be loaded from your groups.">
+        <Button asChild variant="outline">
+          <Link to="/facilitator/progress">Back to progress</Link>
+        </Button>
+      </PageHead>
+    );
+  }
+
+  const person = farmer.data;
+  const rows = progress.data ?? [];
+  const completed = rows.reduce((sum, row) => sum + (row.progress?.completedLessons ?? 0), 0);
+  const total = rows.reduce((sum, row) => sum + (row.progress?.totalLessons ?? 0), 0);
+  const pct = total ? Math.round((completed / total) * 100) : 0;
+
+  return (
+    <>
+      <Link to="/facilitator/progress" className="text-sm font-bold text-primary">
+        Back to Group Learning Progress
+      </Link>
+      <PageHead
+        title={person.fullName}
+        text={`${person.phoneNumber}${person.location?.district ? ` · ${person.location.district}` : ""}`}
+      />
+      {person.farmerType === "BASIC_PHONE" && (
+        <p className="admin-banner">
+          Basic-phone farmer: learns by USSD and voice. Progress below is from the shared learning
+          records.
+        </p>
+      )}
+      <div className="admin-stats">
+        <Stat label="Enrolled courses" value={rows.length} />
+        <Stat label="Lessons completed" value={completed} />
+        <Stat label="Overall progress" value={`${pct}%`} />
+      </div>
       <Panel title="Courses">
-        {row.courses.length === 0 ? <Empty text="Not enrolled in a course yet." /> : <ul className="fac-list">{row.courses.map(({ course, enrollment, progress }) => <li key={course!.id}><span><b>{course!.title}</b><small className="block text-muted-foreground">Since {formatDate(enrollment.enrolled_at)} · {progress.done}/{progress.total} lessons</small></span><span className="flex w-36 items-center gap-2"><Bar value={progress.pct} /><small>{progress.pct}%</small></span></li>)}</ul>}
+        {rows.length === 0 ? (
+          <Empty text="Not enrolled in a course yet." />
+        ) : (
+          <ul className="fac-list">
+            {rows.map(({ enrollment, progress: rollup }) => (
+              <li key={enrollment.id}>
+                <span>
+                  <b>{enrollment.course?.title ?? enrollment.courseId}</b>
+                  <small className="block text-muted-foreground">
+                    {enrollment.status}
+                    {rollup
+                      ? ` · ${rollup.completedLessons}/${rollup.totalLessons} lessons`
+                      : ""}
+                  </small>
+                </span>
+                <small>{rollup?.overallCompletionPercentage ?? 0}%</small>
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
-      <Panel title="Groups and interests">
-        <p className="mb-2 flex flex-wrap gap-2">{farmer.cropInterest.map((crop) => <CropTag key={crop} crop={crop} />)}</p>
-        {groups.length === 0 ? <Empty text="Not in one of your groups." /> : <ul className="fac-list">{groups.map((group) => <li key={group.id}><Link to="/facilitator/groups/$groupId" params={{ groupId: group.id }} className="font-bold">{group.name}</Link><small>{group.sector}</small></li>)}</ul>}
-        <p className="mt-2 text-xs text-muted-foreground">Joined {formatDate(farmer.joinedAt)} · last activity {formatDateTime(row.lastActivity)}</p>
-      </Panel>
-      <Panel title="Assessment results">
-        {row.attempts.length === 0 ? <Empty text="No assessments taken yet." /> : <ul className="fac-list">{row.attempts.map((item) => <li key={item.id}><span><b>{state.courses.find((course) => course.id === item.courseId)?.title}</b><small className="block text-muted-foreground">{item.missedTopics.length ? `Missed: ${item.missedTopics.join(", ")}` : "No missed topics"}</small></span><span>{item.score}% · {formatDate(item.at)}</span></li>)}</ul>}
-      </Panel>
-      <Panel title="Learning history">
-        {history.length === 0 ? <Empty text="No learning activity yet." /> : <ul className="fac-list">{history.slice(0, 15).map((item, index) => <li key={index}><span>{item.text}<small className="block text-muted-foreground">{item.detail}</small></span><small>{formatDateTime(item.at)}</small></li>)}</ul>}
-      </Panel>
-    </div>
-  </>;
+    </>
+  );
 }

@@ -8,9 +8,15 @@ import { LearningFeedback } from "@/components/learning-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AudioStage, VideoStage, type LessonTrack } from "@/components/farmer/players";
-import { allLessons, coursesQuery, myLearningQuery } from "@/lib/learning";
+import {
+  allLessons,
+  courseDetailQuery,
+  fetchLessonContent,
+  myLearningQuery,
+  saveLessonProgress,
+} from "@/lib/learning";
+import { sessionErrorMessage } from "@/lib/api/session-api";
 import { useAuth } from "@/hooks/use-auth";
-import { saveLessonProgress } from "@/lib/mock/services/learners";
 
 export const Route = createFileRoute("/_authenticated/lessons/$lessonId")({
   head: () => ({ meta: [{ title: "Kwiga — MenyaMuhinzi" }, { name: "description", content: "Soma, reba cyangwa wumve isomo." }, { property: "og:title", content: "Kwiga — MenyaMuhinzi" }, { property: "og:description", content: "Iga ubuhinzi bw’imboga ku muvuduko wawe." }, { property: "og:type", content: "article" }, { name: "twitter:card", content: "summary" }] }),
@@ -22,57 +28,93 @@ function LessonPage() {
   const { user } = useAuth();
   const uid = user?.id;
   const qc = useQueryClient();
-  const coursesState = useQuery(coursesQuery);
-  const { data: courses } = coursesState;
+  const contentState = useQuery({
+    queryKey: ["lesson-content", lessonId],
+    queryFn: () => fetchLessonContent(lessonId),
+  });
+  const courseId = contentState.data?.courseId;
+  const courseState = useQuery(courseDetailQuery(courseId, !!courseId));
+  const course = courseState.data;
   const mineState = useQuery(myLearningQuery(uid));
   const { data: mine } = mineState;
   const [saving, setSaving] = useState(false);
 
-  const course = courses?.find((c) => allLessons(c).some((l) => l.id === lessonId));
   const lessons = course ? allLessons(course) : [];
   const idx = lessons.findIndex((l) => l.id === lessonId);
-  const lesson = lessons[idx];
+  const lessonMeta = lessons[idx];
   const next = lessons[idx + 1];
   const prev = lessons[idx - 1];
   const done = mine?.progress.some((p) => p.lesson_id === lessonId && p.status === "completed");
   const started = mine?.progress.some((p) => p.lesson_id === lessonId && p.status === "in_progress");
+  const body = contentState.data?.mainContent || lessonMeta?.body || "";
+  const title = contentState.data?.title || lessonMeta?.title || "";
+  const keyPoints = contentState.data?.learningObjectives || lessonMeta?.key_points || [];
+  const duration =
+    contentState.data?.estimatedDurationMinutes || lessonMeta?.duration_minutes || 10;
 
   useEffect(() => {
-    if (!uid || !lesson || mine === undefined) return;
+    if (!uid || !contentState.data || mine === undefined) return;
     if (mine.progress.some((p) => p.lesson_id === lessonId)) return;
-    saveLessonProgress(uid, lessonId, "in_progress");
-    qc.invalidateQueries({ queryKey: ["my-learning"] });
-  }, [uid, lessonId, lesson, mine, qc]);
+    void saveLessonProgress(lessonId, 10, "WEB").then(() =>
+      qc.invalidateQueries({ queryKey: ["my-learning"] }),
+    );
+  }, [uid, lessonId, contentState.data, mine, qc]);
 
   useEffect(() => () => { if (typeof window !== "undefined") window.speechSynthesis?.cancel(); }, [lessonId]);
 
-  if (coursesState.isLoading || mineState.isLoading) return <div className="lesson-page space-y-6" role="status" aria-label="Birimo gufunguka"><Skeleton className="h-5 w-40" /><Skeleton className="h-12 w-3/4" /><Skeleton className="h-64 w-full" /></div>;
-  if (coursesState.isError || mineState.isError) return <LearningFeedback error retry={() => { coursesState.refetch(); mineState.refetch(); }} />;
-  if (!lesson || !course) return <LearningFeedback title="Isomo ntiribonetse" text="Subira ku masomo uhitemo irindi." />;
+  if (contentState.isLoading || courseState.isLoading || mineState.isLoading) {
+    return (
+      <div className="lesson-page space-y-6" role="status" aria-label="Birimo gufunguka">
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-12 w-3/4" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+  if (contentState.isError || courseState.isError || mineState.isError) {
+    return (
+      <LearningFeedback
+        error
+        retry={() => {
+          contentState.refetch();
+          courseState.refetch();
+          mineState.refetch();
+        }}
+      />
+    );
+  }
+  if (!course || !title) {
+    return <LearningFeedback title="Isomo ntiribonetse" text="Subira ku masomo uhitemo irindi." />;
+  }
 
   async function complete() {
     if (!uid) return;
     setSaving(true);
-    saveLessonProgress(uid, lessonId, "completed");
-    setSaving(false);
-    toast.success("Isomo rirangiye!");
-    qc.invalidateQueries({ queryKey: ["my-learning"] });
+    try {
+      await saveLessonProgress(lessonId, 100, "WEB");
+      toast.success("Isomo rirangiye!");
+      await qc.invalidateQueries({ queryKey: ["my-learning"] });
+    } catch (error) {
+      toast.error(sessionErrorMessage(error, "Ntibishoboye kubika aho ugeze."));
+    } finally {
+      setSaving(false);
+    }
   }
 
   const crop = course.vegetables?.slug ?? "tomato";
   const track: LessonTrack = {
-    title: lesson.title,
-    text: lesson.narration.trim() || `${lesson.title}. ${lesson.body}`,
-    audio: `/media/lessons/${lesson.id}.wav`,
-    image: `/media/lessons/${lesson.id}.jpg`,
+    title,
+    text: `${title}. ${body}`,
+    audio: `/media/lessons/${lessonId}.wav`,
+    image: `/media/lessons/${lessonId}.jpg`,
     fallbackImage: `/media/lessons/${crop}-m1-l1.jpg`,
   };
 
   return (
     <div className="lesson-page">
       <Button asChild variant="link" className="px-0"><Link to="/courses/$slug" params={{ slug: course.slug }}><ArrowLeft aria-hidden />{course.title}</Link></Button>
-      <p className="eyebrow mt-6">Isomo {idx + 1} kuri {lessons.length} · Iminota {lesson.duration_minutes}{done ? " · Byarangiye" : started ? " · Waratangiye" : ""}</p>
-      <h1 className="mt-3 text-3xl sm:text-4xl">{lesson.title}</h1>
+      <p className="eyebrow mt-6">Isomo {idx + 1} kuri {lessons.length} · Iminota {duration}{done ? " · Byarangiye" : started ? " · Waratangiye" : ""}</p>
+      <h1 className="mt-3 text-3xl sm:text-4xl">{title}</h1>
 
       <div className="lesson-layout"><div>
       <Tabs defaultValue="read">
@@ -82,23 +124,21 @@ function LessonPage() {
           <TabsTrigger value="listen" className="h-12 text-base"><Headphones className="mr-2 size-5" aria-hidden />Umva</TabsTrigger>
         </TabsList>
         <TabsContent value="read" className="space-y-7 pt-6">
-          <p className="whitespace-pre-line text-xl leading-relaxed">{lesson.body}</p>
-          {lesson.example && <p className="key-points text-lg"><b>Urugero. </b>{lesson.example}</p>}
-          {lesson.illustration && <p className="text-sm text-muted-foreground">Ifoto: {lesson.illustration}</p>}
+          <p className="whitespace-pre-line text-xl leading-relaxed">{body}</p>
           <div className="key-points">
             <h2 className="mb-3 text-xl font-semibold text-secondary-foreground">Ibyo kwibuka</h2>
             <ul className="space-y-2">
-              {lesson.key_points.map((k) => (
+              {keyPoints.map((k) => (
                 <li key={k} className="flex gap-2"><CheckCircle2 className="mt-1 size-5 shrink-0 text-primary" aria-hidden />{k}</li>
               ))}
             </ul>
           </div>
         </TabsContent>
         <TabsContent value="watch" className="pt-4">
-          {lesson.video_url ? <video src={lesson.video_url} controls preload="none" className="w-full rounded-lg" /> : <VideoStage track={track} />}
+          <VideoStage track={track} />
         </TabsContent>
         <TabsContent value="listen" className="space-y-4 pt-4">
-          {lesson.audio_url ? <audio src={lesson.audio_url} controls preload="none" className="w-full" /> : <AudioStage track={track} />}
+          <AudioStage track={track} />
         </TabsContent>
       </Tabs>
 
@@ -112,7 +152,7 @@ function LessonPage() {
         {next && (
           <Button asChild size="xl" variant="outline"><Link to="/lessons/$lessonId" params={{ lessonId: next.id }}>Ikurikira <ArrowRight aria-hidden /></Link></Button>
         )}
-        <Button asChild size="xl" variant="outline"><Link to="/assistant" search={{ course: course.id, lesson: lesson.id }}>Baza ikibazo</Link></Button>
+        <Button asChild size="xl" variant="outline"><Link to="/assistant" search={{ course: course.id, lesson: lessonId }}>Baza ikibazo</Link></Button>
       </div>
       </div><aside className="lesson-aside"><p className="eyebrow mb-4">AMASOMO MURI IKI GICE</p><h2 className="mb-5 text-xl">{course.title}</h2><ul className="space-y-2">{lessons.map((l, i) => <li key={l.id}><Link to="/lessons/$lessonId" params={{ lessonId: l.id }} aria-current={l.id === lessonId ? "page" : undefined} className={`flex items-start gap-3 rounded-md p-3 text-sm transition-colors hover:bg-secondary ${l.id === lessonId ? "bg-secondary font-bold text-primary" : "text-muted-foreground"}`}>{mine?.progress.some(p => p.lesson_id === l.id && p.status === "completed") ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0" aria-hidden />}<span><span className="mb-1 block text-xs">Isomo {i + 1}</span>{l.title}</span></Link></li>)}</ul></aside></div>
     </div>

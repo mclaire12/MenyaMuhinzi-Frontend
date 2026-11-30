@@ -22,6 +22,7 @@ import {
   adminCourseQueryOptions,
   adminCoursesKey,
   adminCourseStructureQueryOptions,
+  adminGenerationsKey,
   categoryLabels,
   courseBody,
   courseStatusLabels,
@@ -37,6 +38,7 @@ import {
   learningFormatLabels,
   lessonTypeLabels,
   type AdminCourse,
+  type CourseGeneration,
   type CourseLesson,
   type CourseModule,
   type CourseFormValues,
@@ -665,7 +667,23 @@ function History({ courseId }: { courseId: string }) {
 
 /** What the administrator asked the AI for: structure, formats, sources and instructions. */
 function Generation({ id }: { id: string }) {
-  const generation = useQuery(courseGenerationQueryOptions(id, true));
+  const qc = useQueryClient();
+  const generation = useQuery({
+    ...courseGenerationQueryOptions(id, true),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "PENDING" || status === "PROCESSING" ? 2500 : false;
+    },
+  });
+  const retry = useMutation({
+    mutationFn: () => adminApi<CourseGeneration>("POST", `course-generations/${id}/retry`, { body: {} }),
+    onSuccess: async () => {
+      toast.success("Generation restarted.");
+      await qc.invalidateQueries({ queryKey: adminGenerationsKey });
+      await qc.invalidateQueries({ queryKey: ["admin-course"] });
+    },
+    onError: (error) => toast.error(adminErrorMessage(error, "Could not retry generation.")),
+  });
   if (generation.isError) {
     return (
       <p className="fac-empty" role="alert">
@@ -675,6 +693,8 @@ function Generation({ id }: { id: string }) {
   }
   if (!generation.data) return <p className="fac-empty">Loading…</p>;
   const data = generation.data;
+  const canRetry =
+    data.status === "FAILED" || data.status === "PENDING" || data.status === "COMPLETED";
   return (
     <section className="space-y-3">
       <article className="admin-panel space-y-1 text-sm">
@@ -698,6 +718,18 @@ function Generation({ id }: { id: string }) {
             ? data.knowledgeSources.map((source) => source.title).join(", ")
             : "none chosen"}
         </p>
+        {canRetry && (
+          <div className="pt-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              {retry.isPending ? "Retrying…" : "Retry AI generation"}
+            </Button>
+          </div>
+        )}
       </article>
       <article className="admin-panel">
         <h2 className="mb-2 font-bold">Instructions for the AI</h2>

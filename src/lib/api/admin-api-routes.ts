@@ -22,11 +22,14 @@ const ADMIN_API_PREFIXES = [
   "courses",
   "course-generations",
   "facilitator/groups",
+  "facilitator/reports",
   "farmers",
   "modules",
   "lessons",
   "knowledge",
   "assessments",
+  "assessment-attempts",
+  "teaching-materials",
   "settings",
 ] as const;
 

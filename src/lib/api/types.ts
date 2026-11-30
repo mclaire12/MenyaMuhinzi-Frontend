@@ -86,7 +86,9 @@ export type Permission =
   | "platform-settings:read"
   | "platform-settings:manage"
   | "course-generations:create"
-  | "course-generations:read";
+  | "course-generations:read"
+  | "teaching-materials:read"
+  | "teaching-materials:manage";
 
 export interface ApiErrorResponse {
   statusCode: number;

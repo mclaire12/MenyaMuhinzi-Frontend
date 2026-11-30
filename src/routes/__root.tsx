@@ -19,8 +19,6 @@ import { FarmerDock } from "@/components/farmer/dock";
 import { SiteHeader } from "@/components/site-header";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { subscribe as subscribeLearning } from "@/lib/mock/store";
-import { subscribeAdmin } from "@/lib/admin/store";
 
 function NotFoundComponent() {
   return (
@@ -153,16 +151,6 @@ function ThemedToaster() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  useEffect(() => subscribeLearning(() => {
-    queryClient.invalidateQueries({ queryKey: ["courses"] });
-    queryClient.invalidateQueries({ queryKey: ["my-learning"] });
-  }), [queryClient]);
-  useEffect(() => {
-    const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["courses"] }); };
-    window.addEventListener("mm-demo-auth", refresh);
-    const stop = subscribeAdmin(refresh);
-    return () => { window.removeEventListener("mm-demo-auth", refresh); stop(); };
-  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { formatDate, formatDateTime, Pill, Tabs } from "@/components/admin/shell";
 import { PageHead } from "@/components/facilitator/shell";
 import { PublishToGroupsDialog } from "@/components/facilitator/group-course-actions";
@@ -9,11 +10,12 @@ import { publishBlocker, useUnpublishFromGroups } from "@/lib/facilitator/group-
 import { ConfirmDialog, Stat } from "@/components/facilitator/ui";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { adminErrorMessage } from "@/lib/admin/api";
+import { adminApi, adminErrorMessage } from "@/lib/admin/api";
 import { audienceCodeLabels, cropLabel } from "@/lib/admin/backend-groups";
 import {
   adminCourseQueryOptions,
   adminCourseStructureQueryOptions,
+  adminGenerationsKey,
   categoryLabels,
   courseGenerationQueryOptions,
   difficultyLabels,
@@ -24,6 +26,7 @@ import {
   languageLabels,
   learningFormatLabels,
   lessonTypeLabels,
+  type CourseGeneration,
 } from "@/lib/admin/backend-courses";
 import { groupCourseStatusLabels } from "@/lib/facilitator/backend-courses";
 import { parseBffError } from "@/lib/auth/parse-bff-error";
@@ -234,7 +237,24 @@ function CoursePage() {
 }
 
 function Generation({ id }: { id: string }) {
-  const generation = useQuery(courseGenerationQueryOptions(id, true));
+  const qc = useQueryClient();
+  const generation = useQuery({
+    ...courseGenerationQueryOptions(id, true),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "PENDING" || status === "PROCESSING" ? 2500 : false;
+    },
+  });
+  const retry = useMutation({
+    mutationFn: () =>
+      adminApi<CourseGeneration>("POST", `course-generations/${id}/retry`, { body: {} }),
+    onSuccess: async () => {
+      toast.success("Generation restarted.");
+      await qc.invalidateQueries({ queryKey: adminGenerationsKey });
+      await qc.invalidateQueries({ queryKey: ["admin-course"] });
+    },
+    onError: (error) => toast.error(adminErrorMessage(error, "Could not retry generation.")),
+  });
   if (generation.isError) {
     return (
       <p className="fac-empty" role="alert">
@@ -244,6 +264,8 @@ function Generation({ id }: { id: string }) {
   }
   if (!generation.data) return <p className="fac-empty">Loading…</p>;
   const data = generation.data;
+  const canRetry =
+    data.status === "FAILED" || data.status === "PENDING" || data.status === "COMPLETED";
   return (
     <section className="space-y-3">
       <article className="admin-panel space-y-1 text-sm">
@@ -264,6 +286,18 @@ function Generation({ id }: { id: string }) {
             ? data.knowledgeSources.map((source) => source.title).join(", ")
             : "none chosen"}
         </p>
+        {canRetry && (
+          <div className="pt-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              {retry.isPending ? "Retrying…" : "Retry AI generation"}
+            </Button>
+          </div>
+        )}
       </article>
       <article className="admin-panel">
         <h2 className="mb-2 font-bold">Instructions for the AI</h2>

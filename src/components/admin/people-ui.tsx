@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { toast } from "sonner";
-import { useAdminActor } from "@/components/admin/shell";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,8 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { REJECT_REASON_MAX, validateRejectReason } from "@/lib/admin/account-request-decisions";
 import { roleLabels } from "@/lib/admin/people";
-import { rejectUser } from "@/lib/admin/people";
-import type { AccountStatus, PortalUser } from "@/lib/admin/types";
+import type { AccountStatus } from "@/lib/admin/types";
 import type { UserRole } from "@/lib/api/types";
 
 export type AccountRequestDecisionTarget = {
@@ -153,59 +150,6 @@ export function AccountRequestRejectDialog({
           </Button>
           <Button variant="destructive" disabled={submitting} onClick={submit}>
             {submitting ? "Rejecting…" : "Reject request"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function RejectDialog({ user, onClose }: { user: PortalUser | null; onClose: () => void }) {
-  const { name } = useAdminActor();
-  const [reason, setReason] = useState("");
-  const close = () => {
-    setReason("");
-    onClose();
-  };
-  return (
-    <Dialog
-      open={!!user}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reject {user?.name}?</DialogTitle>
-          <DialogDescription>
-            The request is marked rejected and the account cannot be used. You can add a reason for
-            the record.
-          </DialogDescription>
-        </DialogHeader>
-        <label className="admin-form">
-          Reason (optional)
-          <textarea
-            rows={3}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="For example: duplicate request"
-          />
-        </label>
-        <DialogFooter>
-          <Button variant="outline" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={() => {
-              if (!user) return;
-              const error = rejectUser(name, user.id, reason);
-              if (error) toast.error(error);
-              else toast.success(`${user.name}'s request was rejected.`);
-              close();
-            }}
-          >
-            Reject request
           </Button>
         </DialogFooter>
       </DialogContent>

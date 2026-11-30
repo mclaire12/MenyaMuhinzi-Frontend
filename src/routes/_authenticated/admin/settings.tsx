@@ -3,8 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { formatDateTime, PageHead, useAdminActor } from "@/components/admin/shell";
-import { ConfirmButton } from "@/components/facilitator/ui";
+import { formatDateTime, PageHead } from "@/components/admin/shell";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { adminApi, adminErrorMessage } from "@/lib/admin/api";
@@ -13,9 +12,7 @@ import {
   platformSettingsQueryOptions,
   type PlatformSettings,
 } from "@/lib/admin/backend-settings";
-import { resetAdmin, updateAdmin, useAdmin } from "@/lib/admin/store";
 import { isRwandanMobile } from "@/lib/basic-phone/farmers";
-import { resetLearningState } from "@/lib/mock/store";
 
 export const Route = createFileRoute("/_authenticated/admin/settings")({ component: SettingsPage });
 
@@ -107,8 +104,6 @@ function SettingsPage() {
             />
           </>
         )}
-        <FacilitatorDemoPermissions />
-        <DemoData />
       </div>
     </>
   );
@@ -319,74 +314,3 @@ function Notifications({ settings, canManage, busy, onSave }: SectionProps) {
   );
 }
 
-/** The Facilitator Portal still runs on demo data; these switches only affect that demo. */
-function FacilitatorDemoPermissions() {
-  const data = useAdmin();
-  const { name } = useAdminActor();
-  const facilitator = data.permissions.FACILITATOR;
-  function permit(action: "approve" | "publish", on: boolean) {
-    updateAdmin(
-      name,
-      "permission",
-      "FACILITATOR",
-      `${action}: ${on ? "allowed" : "not allowed"}`,
-      (state) => ({
-        ...state,
-        permissions: {
-          ...state.permissions,
-          FACILITATOR: { ...state.permissions.FACILITATOR, [action]: on },
-        },
-      }),
-    );
-    toast.success("Saved for the Facilitator Portal demo.");
-  }
-  return (
-    <article className="admin-panel admin-form">
-      <h2 className="font-bold">Facilitator Portal (demo)</h2>
-      <p className="text-sm text-muted-foreground">
-        The Facilitator Portal is not connected to the server yet. These switches only change its
-        demo data in this browser. On the server, only administrators publish courses.
-      </p>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={!!facilitator.approve}
-          onChange={(event) => permit("approve", event.target.checked)}
-        />
-        Facilitators may approve courses as agricultural experts
-      </label>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={!!facilitator.publish}
-          onChange={(event) => permit("publish", event.target.checked)}
-        />
-        Facilitators may publish approved courses to the entire platform
-      </label>
-    </article>
-  );
-}
-
-function DemoData() {
-  return (
-    <article className="admin-panel">
-      <h2 className="mb-2 font-bold">Demo data</h2>
-      <p className="mb-3 text-sm text-muted-foreground">
-        Portals that are not connected to the server yet (facilitator and farmer learning screens)
-        keep demo data in this browser. Restoring it does not touch any server data.
-      </p>
-      <ConfirmButton
-        size="default"
-        variant="destructive"
-        label="Restore demo data"
-        title="Restore the demo data?"
-        text="Demo changes made in this browser are lost. Server data is not affected. You stay signed in."
-        onConfirm={() => {
-          resetAdmin();
-          resetLearningState();
-          toast.success("Demo data restored.");
-        }}
-      />
-    </article>
-  );
-}

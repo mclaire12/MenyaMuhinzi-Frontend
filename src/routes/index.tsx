@@ -26,8 +26,8 @@ const ways = [
   { icon: Phone, title: "Telefoni isanzwe", text: "USSD no guhamagara bizaza vuba.", number: "04" },
 ];
 function Index() {
-  const { data: courses, isLoading, isError, refetch } = useQuery(coursesQuery);
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const { data: courses, isLoading, isError, refetch } = useQuery(coursesQuery(isAuthenticated));
   return <>
     <section className="home-hero">
       <div className="page-width hero-inner relative z-10">

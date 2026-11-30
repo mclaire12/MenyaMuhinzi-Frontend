@@ -1,0 +1,54 @@
+import {
+  isAllowedSessionApiPath,
+  sessionApiQueryString,
+  type SessionApiMethod,
+  type SessionApiQuery,
+} from "../api/session-api-routes";
+import { obtainAccessTokenFromSession } from "./auth-service";
+import { createBackendClient } from "./backend-client";
+import { BffAuthError } from "./bff-error";
+import { stripSensitive } from "./admin-api-service";
+
+let clientFactory = () => createBackendClient();
+
+/** @internal */
+export function setSessionApiBackendClientFactory(factory: typeof clientFactory): void {
+  clientFactory = factory;
+}
+
+/** @internal */
+export function resetSessionApiBackendClientFactory(): void {
+  clientFactory = () => createBackendClient();
+}
+
+export async function callSessionApiFromSession(input: {
+  method: SessionApiMethod;
+  path: string;
+  query?: SessionApiQuery | undefined;
+  body?: unknown;
+}): Promise<unknown> {
+  if (!isAllowedSessionApiPath(input.path)) {
+    throw new BffAuthError("Igikorwa nticyemewe.", { code: "forbidden", status: 403 });
+  }
+  const accessToken = await obtainAccessTokenFromSession();
+  const payload = await clientFactory().adminCall(
+    accessToken,
+    input.method,
+    `${input.path}${sessionApiQueryString(input.query)}`,
+    input.method === "GET" || input.method === "DELETE" ? undefined : (input.body ?? {}),
+  );
+  return stripSensitive(payload);
+}
+
+/** Unauthenticated public catalogue (landing / courses index when signed out). */
+export async function callPublicCatalogue(query?: SessionApiQuery): Promise<unknown> {
+  try {
+    const payload = await clientFactory().publicGet(
+      `courses/catalogue${sessionApiQueryString(query)}`,
+    );
+    return stripSensitive(payload);
+  } catch {
+    // Soft fallback while the catalogue route is rolling out.
+    return { data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 0 } };
+  }
+}

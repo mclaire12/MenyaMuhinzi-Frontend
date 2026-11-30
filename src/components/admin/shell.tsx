@@ -8,7 +8,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useAuth } from "@/hooks/use-auth";
 import { useAdminAlerts } from "@/lib/admin/admin-alerts";
 import { platformSettingsQueryOptions } from "@/lib/admin/backend-settings";
-import { adminActor } from "@/lib/admin/courses";
 
 const links = [
   { to: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
@@ -23,8 +22,7 @@ const links = [
 
 export function useAdminActor() {
   const { user } = useAuth();
-  const name = user?.fullName ?? "Administrator";
-  return { name, actor: adminActor(name) };
+  return { name: user?.fullName ?? "Administrator", id: user?.id ?? "admin" };
 }
 
 export function AdminLayout() {

@@ -32,6 +32,30 @@ type SessionRotation = { sessionId: string; expiresIn: number; accessToken: stri
 
 const refreshInFlight = new Map<string, Promise<SessionRotation>>();
 
+/** Reuse access tokens until near expiry so Amasomo/dashboard bursts do not 429 the auth limiter. */
+type CachedAccess = { sessionId: string; accessToken: string; expiresAtMs: number };
+let accessTokenCache: CachedAccess | null = null;
+const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+function clearAccessTokenCache(): void {
+  accessTokenCache = null;
+}
+
+function cacheAccessToken(result: SessionRotation): void {
+  accessTokenCache = {
+    sessionId: result.sessionId,
+    accessToken: result.accessToken,
+    expiresAtMs: Date.now() + Math.max(5, result.expiresIn) * 1000,
+  };
+}
+
+function cachedAccessTokenFor(sessionId: string): string | null {
+  if (!accessTokenCache) return null;
+  if (accessTokenCache.sessionId !== sessionId) return null;
+  if (accessTokenCache.expiresAtMs <= Date.now() + ACCESS_TOKEN_REFRESH_SKEW_MS) return null;
+  return accessTokenCache.accessToken;
+}
+
 async function rotateWebSessionCookie(startSessionId: string): Promise<SessionRotation> {
   try {
     const rotated = await client().refreshWebSession(startSessionId);
@@ -80,11 +104,15 @@ export async function obtainAccessTokenFromSession(): Promise<string> {
   if (!sessionId) {
     throw new BffAuthError("Nta sesiyo y'umukoresha.", { code: "unauthorized", status: 401 });
   }
+  const cached = cachedAccessTokenFor(sessionId);
+  if (cached) return cached;
   try {
     const result = await rotateSessionWithDedup(sessionId);
     applyRotatedSessionCookie(result, sessionId);
+    cacheAccessToken(result);
     return result.accessToken;
   } catch (error) {
+    clearAccessTokenCache();
     clearSessionOnAuthFailure(error);
     throw error;
   }
@@ -129,8 +157,10 @@ export async function refreshSessionCredentials(): Promise<{ expiresIn: number }
   try {
     const result = await rotateSessionWithDedup(sessionId);
     applyRotatedSessionCookie(result, sessionId);
+    cacheAccessToken(result);
     return { expiresIn: result.expiresIn };
   } catch (error) {
+    clearAccessTokenCache();
     clearSessionOnAuthFailure(error);
     throw error;
   }
@@ -138,6 +168,7 @@ export async function refreshSessionCredentials(): Promise<{ expiresIn: number }
 
 export async function logoutSession(): Promise<{ ok: true }> {
   const sessionId = readSessionCookie();
+  clearAccessTokenCache();
   clearSessionCookie();
   if (sessionId) {
     try {
@@ -176,6 +207,7 @@ export async function changePasswordWithSession(input: {
     throw error;
   }
 
+  clearAccessTokenCache();
   clearSessionCookie();
   try {
     await client().logoutWebSession(activeSessionId);
@@ -188,4 +220,5 @@ export async function changePasswordWithSession(input: {
 /** @internal */
 export function resetRefreshInFlightForTests(): void {
   refreshInFlight.clear();
+  clearAccessTokenCache();
 }
