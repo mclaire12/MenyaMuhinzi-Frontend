@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PhoneFrame } from "@/components/basic-phone/phone-frame";
 import { VoicePanel } from "@/components/basic-phone/voice-panel";
+import { LessonContent } from "@/components/farmer/lesson-content";
 import { sampleQuestions, transcribe } from "@/lib/basic-phone/answers";
 import {
   AudioPlayback,
@@ -95,6 +96,8 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
   const [browserVoice, setBrowserVoice] = useState(false);
   const [hint, setHint] = useState("");
+  /** Last AI answer as text (testing interface); the call speaks the same answer. */
+  const [answer, setAnswer] = useState("");
   const [log, setLog] = useState<LogLine[]>(() =>
     first.call?.speech ? [{ who: "mm", text: first.call.speech }] : [],
   );
@@ -225,6 +228,8 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
           void queryClient.invalidateQueries({ queryKey: ["voice-quiz-attempts"] });
           void queryClient.invalidateQueries({ queryKey: ["phone-progress"] });
         }
+        // A question was answered: show the same answer the call is about to speak.
+        if (result.voiceReply && result.call.phase === "ask-more") setAnswer(result.voiceReply);
         setCall(result.call);
         setLog((lines) => [
           ...lines,
@@ -579,6 +584,16 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
             onSubmit={(text, recording) => void answerByVoice(text, recording)}
             onSendVoice={(recording) => void sendVoice(recording)}
           />
+        )}
+        {answer && (
+          <section className="tool-card" aria-label="Igisubizo cya AI">
+            <h3>Igisubizo cya AI (inyandiko)</h3>
+            <p className="sim-note">
+              Ni cyo gisubizo kimwe umuhinzi yumva mu ijwi — gitangwa n&apos;umufasha umwe na
+              telefoni igezweho.
+            </p>
+            <LessonContent markdown={answer} size="sm" />
+          </section>
         )}
         <section className="tool-card">
           <h3>Ihamagara rya IVR (ijwi + utubuto gusa)</h3>

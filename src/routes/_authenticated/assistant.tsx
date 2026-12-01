@@ -5,6 +5,7 @@ import { ArrowUp, LoaderCircle, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { LearningFeedback } from "@/components/learning-ui";
+import { LessonContent } from "@/components/farmer/lesson-content";
 import { useAuth } from "@/hooks/use-auth";
 import { myLearningQuery, coursesQuery } from "@/lib/learning";
 import {
@@ -83,7 +84,7 @@ function AssistantPage() {
         setActiveId(started.id);
         await qc.invalidateQueries({ queryKey: ["ai-conversations"] });
       }
-      const posted = await postMessage(conversationId, question.trim());
+      const posted = await postMessage(conversationId, question.trim(), search.lesson);
       setText("");
       await qc.invalidateQueries({ queryKey: ["ai-messages", conversationId] });
       // Poll until the assistant reply lands (worker + free Groq provider).
@@ -214,7 +215,12 @@ function AssistantPage() {
                   message.role === "USER" ? "bg-secondary ml-8" : "bg-muted mr-8"
                 }`}
               >
-                {message.content}
+                {message.role === "USER" ? (
+                  message.content
+                ) : (
+                  // Structured answer: direct answer, key points, advice and warning — no raw symbols.
+                  <LessonContent markdown={message.content} size="sm" />
+                )}
               </div>
             ))}
             {busy && (

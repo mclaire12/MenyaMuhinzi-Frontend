@@ -10,6 +10,7 @@ import {
   type SpeechHandle,
 } from "@/lib/basic-phone/audio";
 import { IVR_CALLER_NAME } from "@/lib/basic-phone/ivr";
+import { lessonSpeechText } from "@/lib/lesson-format";
 import {
   clock,
   partAtTime,
@@ -182,7 +183,8 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
     if (sim.mode !== "ivr" || sim.busy) return;
     const reply = sim.voiceReply?.trim();
     if (!reply) return;
-    say(reply.slice(0, 500));
+    // The same answer that is shown, spoken without formatting symbols.
+    say(lessonSpeechText("", reply).slice(0, 1500));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     sim.mode === "ivr" ? sim.voiceReply : null,

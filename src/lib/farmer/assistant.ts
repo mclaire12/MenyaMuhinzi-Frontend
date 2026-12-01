@@ -43,10 +43,16 @@ export async function listMessages(conversationId: string) {
   return Array.isArray(page) ? page : "data" in page ? page.data : [];
 }
 
-export async function postMessage(conversationId: string, content: string) {
+/**
+ * Asks the shared farmer assistant (same one as phone calls). With `lessonId`, the lesson
+ * the farmer opened the chat from is given to the assistant as context.
+ */
+export async function postMessage(conversationId: string, content: string, lessonId?: string) {
   return sessionApi<{
     message: AiMessage;
     request?: { id: string; status: string };
     execution?: { providerConfigured: boolean; message: string };
-  }>("POST", `ai/conversations/${conversationId}/messages`, { body: { content } });
+  }>("POST", `ai/conversations/${conversationId}/messages`, {
+    body: { content, ...(lessonId ? { lessonId } : {}) },
+  });
 }
