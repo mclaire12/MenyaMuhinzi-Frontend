@@ -1,3 +1,5 @@
+import { rmsOf, SpeechEndDetector } from "@/lib/basic-phone/speech-end";
+
 export type VoiceErrorKind = "unsupported" | "denied" | "no_device" | "failed";
 
 export class VoiceError extends Error {
@@ -79,12 +81,13 @@ export function recordingSupported() {
   );
 }
 
-/** Microphone permission is requested here, only when the tester starts a recording. */
-export async function startRecording(): Promise<ActiveRecording> {
+async function openMicrophone(): Promise<MediaStream> {
   if (!recordingSupported()) throw new VoiceError("unsupported");
-  let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Echo cancellation keeps MenyaMuhinzi's own voice out of the farmer's answer.
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
   } catch (error) {
     const name = error instanceof DOMException ? error.name : "";
     throw new VoiceError(
@@ -95,6 +98,103 @@ export async function startRecording(): Promise<ActiveRecording> {
           : "failed",
     );
   }
+}
+
+export type ListenState = "waiting" | "speaking" | "pause";
+export type Listening = {
+  /** The spoken answer, or null when the farmer said nothing before the no-speech limit. */
+  result: Promise<Recording | null>;
+  /** Stop listening and drop the audio (e.g. a key was pressed). */
+  cancel: () => void;
+};
+
+/**
+ * Listens like a phone call: records from the microphone, notices when the farmer starts
+ * talking and finishes the answer by itself after a short silence — no Send button.
+ */
+export async function listenForSpeech(options: {
+  endSilenceMs: number;
+  maxSeconds: number;
+  noSpeechSec: number;
+  onState?: (state: ListenState, level: number) => void;
+}): Promise<Listening> {
+  const stream = await openMicrophone();
+  const AudioCtx =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const context = new AudioCtx();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 2048;
+  context.createMediaStreamSource(stream).connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  const detector = new SpeechEndDetector({
+    endSilenceMs: options.endSilenceMs,
+    maxMs: options.maxSeconds * 1000,
+    noSpeechMs: options.noSpeechSec * 1000,
+  });
+  const recorder = new MediaRecorder(stream);
+  const chunks: Blob[] = [];
+  const startedAt = Date.now();
+  recorder.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+  };
+  recorder.start(250);
+
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let settled = false;
+  let resolveResult: (value: Recording | null) => void = () => undefined;
+  const result = new Promise<Recording | null>((resolve) => {
+    resolveResult = resolve;
+  });
+  const release = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+    stream.getTracks().forEach((track) => track.stop());
+    void context.close().catch(() => undefined);
+  };
+  const finish = (keep: boolean) => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (recorder.state === "inactive") {
+      release();
+      resolveResult(null);
+      return;
+    }
+    recorder.onstop = () => {
+      release();
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+      resolveResult(
+        keep && blob.size
+          ? {
+              blob,
+              url: URL.createObjectURL(blob),
+              seconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+              mimeType: blob.type,
+            }
+          : null,
+      );
+    };
+    recorder.stop();
+  };
+
+  const FRAME_MS = 50;
+  timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(samples);
+    const level = rmsOf(samples);
+    const state = detector.push(level, FRAME_MS);
+    if (state === "done") finish(true);
+    else if (state === "no-speech") finish(false);
+    else options.onState?.(state, level);
+  }, FRAME_MS);
+
+  return { result, cancel: () => finish(false) };
+}
+
+/** Microphone permission is requested here, only when the tester starts a recording. */
+export async function startRecording(): Promise<ActiveRecording> {
+  const stream = await openMicrophone();
   const recorder = new MediaRecorder(stream);
   const chunks: Blob[] = [];
   const startedAt = Date.now();

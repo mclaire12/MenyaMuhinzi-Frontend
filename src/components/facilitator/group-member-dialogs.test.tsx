@@ -48,6 +48,7 @@ describe("group member dialogs", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Register and add to group" }));
     expect(await screen.findByText("Enter the full name.")).toBeInTheDocument();
+    expect(screen.getByText("Enter a password for the farmer.")).toBeInTheDocument();
     expect(bffAdminApi).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/Full name/), { target: { value: "Uwase Aline" } });
@@ -55,6 +56,19 @@ describe("group member dialogs", () => {
     fireEvent.change(screen.getByLabelText(/Personal email/), {
       target: { value: "Aline@Example.rw" },
     });
+    const password = screen.getByLabelText(/^Password/);
+    expect(password).toHaveAttribute("type", "password");
+    fireEvent.change(password, { target: { value: "short1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register and add to group" }));
+    expect(
+      await screen.findByText("The password must have at least 8 characters."),
+    ).toBeInTheDocument();
+    fireEvent.change(password, { target: { value: "lettersonly" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register and add to group" }));
+    expect(
+      await screen.findByText("The password must contain at least one letter and one digit."),
+    ).toBeInTheDocument();
+    fireEvent.change(password, { target: { value: "Umuhinzi2026" } });
     fireEvent.change(screen.getByLabelText(/Phone type/), { target: { value: "BASIC_PHONE" } });
     fireEvent.change(screen.getByLabelText(/^Province/), { target: { value: "NORTHERN" } });
     fireEvent.change(screen.getByLabelText(/District/), { target: { value: "Musanze" } });
@@ -77,6 +91,7 @@ describe("group member dialogs", () => {
           fullName: "Uwase Aline",
           phoneNumber: "0788555201",
           email: "aline@example.rw",
+          password: "Umuhinzi2026",
           farmerType: "BASIC_PHONE",
           farmerCategory: "SMALLHOLDER",
           preferredLanguage: "rw",

@@ -1,6 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { LessonContent } from "@/components/farmer/lesson-content";
 import {
   Dialog,
   DialogContent,
@@ -288,6 +289,14 @@ export function LessonDialog({
               onChange={(event) => setMainContent(event.target.value)}
             />
           </label>
+          {mainContent.trim() && (
+            <section className="rounded-lg border p-3" aria-label="How farmers see the text">
+              <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+                How farmers see it
+              </p>
+              <LessonContent markdown={mainContent} size="sm" />
+            </section>
+          )}
           <label>
             Audio or video reference (optional)
             <input

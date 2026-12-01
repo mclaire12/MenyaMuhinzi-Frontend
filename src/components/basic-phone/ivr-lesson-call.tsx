@@ -27,7 +27,14 @@ import {
   type IvrCallView,
   type IvrSimulateResult,
 } from "@/lib/basic-phone/simulator-api";
-import { recordingToWavBase64, type Recording } from "@/lib/basic-phone/voice";
+import {
+  listenForSpeech,
+  recordingSupported,
+  recordingToWavBase64,
+  VoiceError,
+  type Listening,
+  type Recording,
+} from "@/lib/basic-phone/voice";
 import { sessionErrorMessage } from "@/lib/api/session-api";
 
 const phaseLabel: Record<IvrCallPhase, string> = {
@@ -42,6 +49,22 @@ const phaseLabel: Record<IvrCallPhase, string> = {
 };
 
 const YES_NO_SAMPLES = ["Yego", "Oya", "Yigo", "Hoya", "Yes", "No"];
+const AFTER_SAMPLES = ["Subiramo isomo", "Ndashaka kubaza", "Isuzuma", "Isomo rikurikira", "Soza"];
+
+/** Auto-listening after each prompt: voice is the default answer. */
+type ListenStatus = "off" | "waiting" | "speaking" | "pause" | "sending";
+const listenLabel: Record<Exclude<ListenStatus, "off">, string> = {
+  waiting: "Ndakumva… vuga igisubizo cyawe",
+  speaking: "Ndumva uvuga…",
+  pause: "Ndategereje ko urangiza…",
+  sending: "Igisubizo cyawe kiroherezwa…",
+};
+const micProblems: Record<VoiceError["kind"], string> = {
+  unsupported: "Iyi mudasobwa ntishobora kumva ijwi. Kanda utubuto cyangwa wandike igisubizo.",
+  denied: "Mikoro ntiyemewe. Yemerere mu igenamiterere, cyangwa ukande utubuto / wandike.",
+  no_device: "Nta mikoro ibonetse. Kanda utubuto cyangwa wandike igisubizo.",
+  failed: "Kumva ijwi byanze. Kanda utubuto cyangwa wandike igisubizo.",
+};
 const LESSON_KEYS = ["8", "9", "0", "#"];
 
 type LogLine = { who: "mm" | "farmer"; text: string };
@@ -83,6 +106,17 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
   const lastSubtitle = useRef("");
   const partSpeech = useRef<SpeechHandle | null>(null);
   const ended = useRef(false);
+  const [listenStatus, setListenStatus] = useState<ListenStatus>("off");
+  const [level, setLevel] = useState(0);
+  const [micProblem, setMicProblem] = useState("");
+  const listening = useRef<Listening | null>(null);
+  const turnRef = useRef(1);
+  turnRef.current = turn;
+  const stopListening = useCallback(() => {
+    listening.current?.cancel();
+    listening.current = null;
+    setListenStatus("off");
+  }, []);
   const voice = useQuery({
     queryKey: ["ivr-speech-status"],
     queryFn: speechStatus,
@@ -120,6 +154,7 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       player.current?.destroy();
       speech.current?.cancel();
       stopSpeaking();
+      listening.current?.cancel();
     },
     [],
   );
@@ -136,6 +171,8 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       label: string,
     ) => {
       if (busy || ended.current || !call) return;
+      // A key (or a typed answer) ends listening: keys always remain an alternative to voice.
+      stopListening();
       speech.current?.cancel();
       setSpeaking(false);
       setCountdown(null);
@@ -213,6 +250,7 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       queryClient,
       sessionId,
       stopLesson,
+      stopListening,
     ],
   );
   const sendRef = useRef(send);
@@ -256,11 +294,62 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
   const startLessonRef = useRef(startLesson);
   startLessonRef.current = startLesson;
 
+  // ---- voice first: after a prompt, listen until the farmer stops talking --
+  const micBlocked = useRef(false);
+  const listenThenAnswer = useCallback(async (current: IvrCallView, forTurn: number) => {
+    const fallBackToTimer = () => {
+      if (current.noInputTimeoutSec) setCountdown(current.noInputTimeoutSec);
+    };
+    if (!current.listen || micBlocked.current || !recordingSupported()) {
+      if (!recordingSupported()) setMicProblem(micProblems.unsupported);
+      fallBackToTimer();
+      return;
+    }
+    let session: Listening;
+    try {
+      session = await listenForSpeech({
+        endSilenceMs: current.listen.endSilenceMs,
+        maxSeconds: current.listen.maxSeconds,
+        noSpeechSec: current.listen.noSpeechSec,
+        onState: (state, value) => {
+          setListenStatus(state);
+          setLevel(value);
+        },
+      });
+    } catch (problem) {
+      // No microphone: keys and typed answers keep the call going (silence timer as before).
+      micBlocked.current = true;
+      setMicProblem(micProblems[problem instanceof VoiceError ? problem.kind : "failed"]);
+      fallBackToTimer();
+      return;
+    }
+    if (ended.current || turnRef.current !== forTurn) {
+      session.cancel();
+      return;
+    }
+    listening.current = session;
+    setMicProblem("");
+    setListenStatus("waiting");
+    const recording = await session.result;
+    if (listening.current !== session) return; // a key, typing or hang-up took over
+    listening.current = null;
+    if (recording) {
+      setListenStatus("sending");
+      await sendVoiceRef.current(recording);
+      setListenStatus("off");
+    } else {
+      setListenStatus("off");
+      void sendRef.current({ event: "no-input" }, "… (nta gisubizo)");
+    }
+  }, []);
+
   // ---- every new turn: speak, then play / wait for an answer ------------
   useEffect(() => {
     if (!call || busy) return;
     stopLesson();
+    stopListening();
     setSpeaking(Boolean(call.speech));
+    const forTurn = turn;
     const handle = speakThen(call.speech, "rw", () => {
       setSpeaking(false);
       if (call.phase === "playing") {
@@ -268,12 +357,17 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       } else if (call.phase === "ended") {
         ended.current = true;
         onHangUp("Ikiganiro cyarangiye. Murakoze kwiga na MenyaMuhinzi!");
+      } else if (call.expect !== "none") {
+        void listenThenAnswer(call, forTurn);
       } else if (call.noInputTimeoutSec) {
         setCountdown(call.noInputTimeoutSec);
       }
     });
     speech.current = handle;
-    return () => handle.cancel();
+    return () => {
+      handle.cancel();
+      stopListening();
+    };
     // Only a new backend turn restarts the voice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turn]);
@@ -339,9 +433,11 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       const audio = await recordingToWavBase64(recording);
       await send({ audio }, "🎤 (ijwi rirumvwa…)");
     } catch {
-      setHint("Ijwi ntiryashoboye koherezwa. Ongera uvuge.");
+      setHint("Ijwi ntiryashoboye koherezwa. Ongera uvuge, kanda utubuto cyangwa wandike.");
     }
   }
+  const sendVoiceRef = useRef(sendVoice);
+  sendVoiceRef.current = sendVoice;
 
   async function answerByVoice(text: string, recording: Recording | null) {
     if (!call || busy) return;
@@ -358,6 +454,7 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
     ended.current = true;
     const at = player.current?.current ?? position;
     stopLesson();
+    stopListening();
     speech.current?.cancel();
     // Tell the service the farmer hung up so the listening position is saved.
     void simulateIvr({
@@ -371,13 +468,15 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
     onHangUp("Wahagaritse ikiganiro. Aho wari ugeze harabitswe.");
   }
 
-  const voiceMode = call && !busy && (call.expect === "yes-no" || call.expect === "speech");
+  const voiceMode = call && !busy && call.expect !== "none";
   const voiceTitle =
     call?.phase === "asking"
       ? "Baza ikibazo cyawe mu ijwi"
       : call?.phase === "quiz-question"
         ? `Subiza ikibazo cya ${call.quiz?.index ?? 1}/${call.quiz?.total ?? 1} mu ijwi`
-        : "Subiza: yego cyangwa oya";
+        : call?.phase === "after-lesson"
+          ? "Vuga icyo ushaka gukora"
+          : "Subiza: yego cyangwa oya";
 
   return (
     <div className="phone-stage">
@@ -417,11 +516,20 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
               </p>
             )
           )}
+          {listenStatus !== "off" && (
+            <div className="call-listening" aria-live="polite">
+              <p>🎤 {listenLabel[listenStatus]}</p>
+              <div className="call-level" aria-hidden>
+                <span style={{ width: `${Math.min(100, Math.round(level * 900))}%` }} />
+              </div>
+            </div>
+          )}
           {countdown !== null && !busy && (
             <p className="call-countdown" aria-live="polite">
               Tegereza igisubizo: {countdown}s
             </p>
           )}
+          {micProblem && voiceMode && <p className="ivr-notice">{micProblem}</p>}
           {hint && <p className="ivr-notice">{hint}</p>}
           {call && call.keys.length > 0 && (
             <ul className="call-keys" aria-label="Utubuto">
@@ -441,16 +549,18 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
             key={turn}
             title={voiceTitle}
             prompt={
-              call.expect === "yes-no"
-                ? "Vuga “yego” cyangwa “oya” (cyangwa ukande 1 / 2 kuri telefoni). Utavuze mu masegonda make, isomo rirakomeza."
-                : "Fata amajwi, hanyuma wandike ibyo umuhinzi yavuze (mock transcription)."
+              micProblem
+                ? "Andika igisubizo hano, cyangwa ukande utubuto kuri telefoni."
+                : "Vuga gusa: MenyaMuhinzi irumva igihe urangije kuvuga ikohereza igisubizo yonyine. Ushobora no gukanda utubuto cyangwa kwandika hano (igerageza)."
             }
             samples={
               call.expect === "yes-no"
                 ? YES_NO_SAMPLES
                 : call.phase === "asking"
                   ? sampleQuestions
-                  : []
+                  : call.phase === "after-lesson"
+                    ? AFTER_SAMPLES
+                    : []
             }
             busy={busy}
             submitLabel={
@@ -461,7 +571,11 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
                   : "Ohereza igisubizo"
             }
             placeholder={call.expect === "yes-no" ? "Yego / Oya" : undefined}
-            onActivity={() => setCountdown(null)}
+            onActivity={() => {
+              // The tester chose to type or record by hand: stop listening automatically.
+              stopListening();
+              setCountdown(null);
+            }}
             onSubmit={(text, recording) => void answerByVoice(text, recording)}
             onSendVoice={(recording) => void sendVoice(recording)}
           />
@@ -475,11 +589,13 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
             <dd>
               {speaking
                 ? "MenyaMuhinzi iravuga…"
-                : playing
-                  ? browserVoice
-                    ? "Isomo risomwa n'ijwi rya AI"
-                    : "Isomo (WAV)"
-                  : "—"}
+                : listenStatus !== "off"
+                  ? "Irumva umuhinzi (ijwi ni ryo ribanza)"
+                  : playing
+                    ? browserVoice
+                      ? "Isomo risomwa n'ijwi rya AI"
+                      : "Isomo (WAV)"
+                    : "—"}
             </dd>
             <dt>Ijwi rya AI</dt>
             <dd>
@@ -517,8 +633,10 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
             </Button>
           </div>
           <p className="sim-note">
-            Mu isomo kanda 8 (baza), 9 (isuzumabumenyi) cyangwa 0 (subiramo). Nyuma y&apos;isomo: 0,
-            8, 9, 1 (isomo rikurikira) cyangwa # (soza).
+            Mu isomo kanda 8 (baza), 9 (isuzumabumenyi) cyangwa 0 (subiramo). Iyo MenyaMuhinzi
+            ikubajije, subiza mu ijwi: irumva igihe urangije kuvuga. Nyuma y&apos;isomo vuga
+            “subiramo”, “baza”, “isuzuma”, “isomo rikurikira” cyangwa “soza” — cyangwa ukande 0, 8,
+            9, 1 cyangwa #.
           </p>
         </section>
         <section className="tool-card">

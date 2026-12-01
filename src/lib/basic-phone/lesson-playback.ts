@@ -9,7 +9,10 @@ export type LessonPlaybackPayload = {
   lessonId: string;
   title: string;
   durationSeconds: number;
+  /** This lesson's own recording; null → the lesson's own text (`parts`) is spoken. */
   audioUrl: string | null;
+  /** "lesson-audio": recording stored for this lesson; "lesson-text": spoken from its text. */
+  audioSource?: "lesson-audio" | "lesson-text";
   parts: LessonScriptPart[];
 };
 

@@ -28,7 +28,12 @@ export class AudioPlayback {
     this.options = options;
     this.position = Math.min(options.startAt, options.duration);
     if (options.url && typeof Audio !== "undefined") {
-      this.element = new Audio(options.url);
+      // Stored keys ("media/audio/x.wav") are relative to the site root, not the current page.
+      const url =
+        /^(https?:)?\/\//i.test(options.url) || options.url.startsWith("/")
+          ? options.url
+          : `/${options.url}`;
+      this.element = new Audio(url);
       this.element.currentTime = this.position;
       this.element.onloadedmetadata = () => {
         const mediaDuration = this.element?.duration;

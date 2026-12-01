@@ -39,11 +39,13 @@ export interface MemberImportResult {
   failed: { row: number; fullName: string | null; errors: string[] }[];
 }
 
-/** Body of POST /facilitator/groups/:id/members/register (same as registering a farmer). */
+/** Body of POST /facilitator/groups/:id/members/register (a new farmer plus their first password). */
 export interface NewMemberBody {
   fullName: string;
   phoneNumber: string;
   email: string;
+  /** Required; the backend stores only its hash. */
+  password: string;
   farmerType: "SMARTPHONE" | "BASIC_PHONE";
   farmerCategory: FarmerCategory;
   preferredLanguage: "rw" | "en";

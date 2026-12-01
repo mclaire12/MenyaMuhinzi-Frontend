@@ -8,6 +8,15 @@ import { LearningFeedback } from "@/components/learning-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AudioStage, VideoStage, type LessonTrack } from "@/components/farmer/players";
+import { LessonContent } from "@/components/farmer/lesson-content";
+import { lessonSpeechText } from "@/lib/lesson-format";
+
+/** Stored media keys are relative to the site root (e.g. "media/audio/x.wav"). */
+function mediaUrl(ref: string | undefined): string | null {
+  const value = ref?.trim();
+  if (!value) return null;
+  return /^(https?:)?\/\//i.test(value) || value.startsWith("/") ? value : `/${value}`;
+}
 import {
   allLessons,
   courseDetailQuery,
@@ -102,10 +111,15 @@ function LessonPage() {
   }
 
   const crop = course.vegetables?.slug ?? "tomato";
+  // Read, Watch and Listen all come from this lesson only: its own text, and media stored
+  // for this lesson id. Without its own recording, the lesson's own text is spoken.
+  const resources = contentState.data?.resources ?? [];
+  const ownAudio = mediaUrl(resources.find((item) => item.resourceType === "AUDIO")?.contentRef);
+  const ownVideo = mediaUrl(resources.find((item) => item.resourceType === "VIDEO")?.contentRef);
   const track: LessonTrack = {
     title,
-    text: `${title}. ${body}`,
-    audio: `/media/lessons/${lessonId}.wav`,
+    text: lessonSpeechText(title, body),
+    audio: ownAudio ?? `/media/lessons/${lessonId}.wav`,
     image: `/media/lessons/${lessonId}.jpg`,
     fallbackImage: `/media/lessons/${crop}-m1-l1.jpg`,
   };
@@ -124,7 +138,7 @@ function LessonPage() {
           <TabsTrigger value="listen" className="h-12 text-base"><Headphones className="mr-2 size-5" aria-hidden />Umva</TabsTrigger>
         </TabsList>
         <TabsContent value="read" className="space-y-7 pt-6">
-          <p className="whitespace-pre-line text-xl leading-relaxed">{body}</p>
+          <LessonContent markdown={body} />
           <div className="key-points">
             <h2 className="mb-3 text-xl font-semibold text-secondary-foreground">Ibyo kwibuka</h2>
             <ul className="space-y-2">
@@ -135,7 +149,11 @@ function LessonPage() {
           </div>
         </TabsContent>
         <TabsContent value="watch" className="pt-4">
-          <VideoStage track={track} />
+          {ownVideo ? (
+            <video className="lesson-own-video" src={ownVideo} controls preload="metadata" aria-label={title} />
+          ) : (
+            <VideoStage track={track} />
+          )}
         </TabsContent>
         <TabsContent value="listen" className="space-y-4 pt-4">
           <AudioStage track={track} />

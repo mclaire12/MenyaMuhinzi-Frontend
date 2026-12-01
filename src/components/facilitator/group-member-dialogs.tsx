@@ -50,6 +50,7 @@ type Values = {
   fullName: string;
   phoneNumber: string;
   email: string;
+  password: string;
   farmerType: "SMARTPHONE" | "BASIC_PHONE";
   farmerCategory: FarmerCategory;
   preferredLanguage: "rw" | "en";
@@ -64,6 +65,7 @@ const empty: Values = {
   fullName: "",
   phoneNumber: "",
   email: "",
+  password: "",
   farmerType: "SMARTPHONE",
   farmerCategory: "SMALLHOLDER",
   preferredLanguage: "rw",
@@ -74,6 +76,16 @@ const empty: Values = {
   village: "",
 };
 
+/** Same rules as the backend: 8–128 characters with at least one letter and one digit. */
+function validatePassword(password: string): string | undefined {
+  if (!password) return "Enter a password for the farmer.";
+  if (password.length < 8) return "The password must have at least 8 characters.";
+  if (password.length > 128) return "The password must have at most 128 characters.";
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password))
+    return "The password must contain at least one letter and one digit.";
+  return undefined;
+}
+
 function validateMember(values: Values): Partial<Record<keyof Values, string>> {
   const errors: Partial<Record<keyof Values, string>> = {};
   if (!values.fullName.trim()) errors.fullName = "Enter the full name.";
@@ -82,6 +94,8 @@ function validateMember(values: Values): Partial<Record<keyof Values, string>> {
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim()))
     errors.email = "Enter a valid personal email address.";
+  const passwordError = validatePassword(values.password);
+  if (passwordError) errors.password = passwordError;
   if (!values.district) errors.district = "Choose a district.";
   if (!values.sector.trim()) errors.sector = "Choose the sector.";
   if (!values.cell.trim()) errors.cell = "Choose the cell.";
@@ -89,7 +103,7 @@ function validateMember(values: Values): Partial<Record<keyof Values, string>> {
   return errors;
 }
 
-/** Same information as registering a new farmer. The farmer becomes a user and gets a verification email. */
+/** Same information as registering a new farmer, plus a required password. The farmer becomes a user and gets a verification email. */
 export function NewMemberDialog({
   group,
   open,
@@ -147,6 +161,7 @@ export function NewMemberDialog({
       fullName: values.fullName.trim(),
       phoneNumber: values.phoneNumber.replace(/\s+/g, ""),
       email: values.email.trim().toLowerCase(),
+      password: values.password,
       farmerType: values.farmerType,
       farmerCategory: values.farmerCategory,
       preferredLanguage: values.preferredLanguage,
@@ -186,8 +201,8 @@ export function NewMemberDialog({
         <DialogHeader>
           <DialogTitle>Register a new farmer in {group.name}</DialogTitle>
           <DialogDescription>
-            The farmer becomes a user on the platform and receives an email to verify their personal
-            address.
+            The farmer becomes a user on the platform, signs in with the password you set, and
+            receives an email to verify their personal address.
           </DialogDescription>
         </DialogHeader>
         <form className="admin-form" noValidate onSubmit={submit}>
@@ -209,6 +224,16 @@ export function NewMemberDialog({
                 text("email", { type: "email", placeholder: "name@example.rw" }),
               )}
             </div>
+            {field(
+              "password",
+              "Password",
+              text("password", {
+                type: "password",
+                autoComplete: "new-password",
+                placeholder: "At least 8 characters, with a letter and a digit",
+                "aria-required": true,
+              }),
+            )}
             <div className="fac-row">
               <label>
                 Phone type
@@ -355,7 +380,7 @@ export function ImportMembersDialog({
             <ol className="space-y-3 text-sm">
               <li className="rounded-lg border p-3">
                 <b>1. Download the template.</b> It has the same information as registering a new
-                farmer, with the allowed values and an example.
+                farmer, including a required password, with the allowed values and an example.
                 <div className="mt-2">
                   <Button
                     type="button"
@@ -374,7 +399,9 @@ export function ImportMembersDialog({
                 </div>
               </li>
               <li className="rounded-lg border p-3">
-                <b>2. Fill one farmer per row</b> on the “Farmers” sheet. Keep the header row.
+                <b>2. Fill one farmer per row</b> on the “Farmers” sheet. Keep the header row. Every
+                farmer needs a password of at least 8 characters with a letter and a digit. Delete
+                the file once it is imported, since it contains passwords.
               </li>
               <li className="rounded-lg border p-3">
                 <b>3. Upload the filled file</b> (.xlsx, up to 2 MB, at most 500 farmers).

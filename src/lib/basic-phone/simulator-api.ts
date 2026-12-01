@@ -32,6 +32,16 @@ export interface IvrCallView {
   confirm?: "ask" | "quiz" | "repeat";
   quiz?: { index: number; total: number };
   keys: { key: string; label: string }[];
+  /** Set when an answer is expected: listen for the farmer's voice by default. */
+  listen?: IvrListen;
+}
+
+/** How long to listen and when the farmer has finished speaking (from the backend). */
+export interface IvrListen {
+  endSilenceMs: number;
+  maxSeconds: number;
+  noSpeechSec: number;
+  keysEndListening: boolean;
 }
 
 export interface VoiceQuizAttemptRow {

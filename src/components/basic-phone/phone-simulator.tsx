@@ -3,7 +3,12 @@ import { Button } from "@/components/ui/button";
 import { PhoneFrame } from "@/components/basic-phone/phone-frame";
 import { VoicePanel } from "@/components/basic-phone/voice-panel";
 import { sampleQuestions, transcribe } from "@/lib/basic-phone/answers";
-import { AudioPlayback, speak as speakLang, stopSpeaking } from "@/lib/basic-phone/audio";
+import {
+  AudioPlayback,
+  speakThen,
+  stopSpeaking,
+  type SpeechHandle,
+} from "@/lib/basic-phone/audio";
 import { IVR_CALLER_NAME } from "@/lib/basic-phone/ivr";
 import {
   clock,
@@ -95,14 +100,6 @@ function restore(phone: string | null): SimState {
   }
 }
 
-function speakPrompt(text: string, enabled: boolean) {
-  if (!enabled || typeof window === "undefined" || !window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text.slice(0, 400));
-  utterance.rate = 1;
-  window.speechSynthesis.speak(utterance);
-}
-
 export function clearPhoneSimulator() {
   if (typeof window !== "undefined") {
     localStorage.removeItem(SIM_KEY);
@@ -127,6 +124,19 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
   const player = useRef<AudioPlayback | null>(null);
   const speedRef = useRef(speed);
   const lastSpokenPart = useRef<string>("");
+  /** The one voice prompt playing now; a new prompt always stops the previous one (no echo). */
+  const speech = useRef<SpeechHandle | null>(null);
+  const hush = () => {
+    speech.current?.cancel();
+    speech.current = null;
+    stopSpeaking();
+  };
+  /** AI Kinyarwanda voice (Gemini, via the backend) with the browser voice as fallback. */
+  const say = (text: string) => {
+    hush();
+    if (text.trim()) speech.current = speakThen(text, "rw", () => undefined);
+  };
+  useEffect(() => hush, []);
 
   const lessonPlayback = sim.mode === "ivr" ? sim.lessonPlayback : undefined;
   const duration = mediaDuration ?? lessonPlayback?.durationSeconds ?? 0;
@@ -154,20 +164,26 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
   }, [sim.mode]);
 
   // Menu prompts only — lesson WAV and ask/answer voiceReply handle their own speech.
+  // Depends on the prompt itself, not on the whole state: typing a digit must not restart it.
+  const menuPrompt =
+    (sim.mode === "ussd" || sim.mode === "ivr") &&
+    !sim.busy &&
+    !(sim.mode === "ivr" && (sim.lessonPlayback || sim.voiceReply || sim.awaitSpokenText))
+      ? sim.message
+      : null;
   useEffect(() => {
-    if (sim.mode !== "ussd" && sim.mode !== "ivr") return;
-    if (sim.busy) return;
-    if (sim.mode === "ivr" && (sim.lessonPlayback || sim.voiceReply || sim.awaitSpokenText)) return;
-    speakPrompt(sim.message, voice);
-  }, [sim, voice]);
+    if (!voice || menuPrompt === null) return;
+    say(menuPrompt.slice(0, 400));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuPrompt, voice]);
 
   // Ask prompt + AI answer always play as voice (Kinyarwanda demo TTS).
   useEffect(() => {
     if (sim.mode !== "ivr" || sim.busy) return;
     const reply = sim.voiceReply?.trim();
     if (!reply) return;
-    stopSpeaking();
-    speakLang(reply.slice(0, 500), "rw");
+    say(reply.slice(0, 500));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     sim.mode === "ivr" ? sim.voiceReply : null,
     sim.mode === "ivr" ? sim.voiceSpeakId : null,
@@ -204,9 +220,9 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
   // Play course-creation voice + advance subtitle parts while listening.
   useEffect(() => {
     if (sim.mode !== "ivr" || !sim.lessonPlayback || sim.busy || sim.awaitSpokenText) {
+      // The previous lesson's voice was stopped by its cleanup; do not cut the menu prompt.
       player.current?.destroy();
       player.current = null;
-      stopSpeaking();
       setPlaying(false);
       return;
     }
@@ -237,7 +253,7 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
     return () => {
       playback.destroy();
       player.current = null;
-      stopSpeaking();
+      hush();
     };
   }, [
     sim.mode === "ivr" ? sim.lessonPlayback?.lessonId : null,
@@ -252,11 +268,15 @@ export function PhoneSimulator({ phone, speed, voice }: Props) {
     if (!voice || !playing || !currentPart || !useBrowserVoice) return;
     if (lastSpokenPart.current === currentPart.text) return;
     lastSpokenPart.current = currentPart.text;
-    speakLang(currentPart.text, "rw");
+    say(currentPart.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voice, playing, currentPart, useBrowserVoice]);
 
+  // Pausing the lesson stops its voice (only on pause, so menu prompts are not cut off).
+  const wasPlaying = useRef(false);
   useEffect(() => {
-    if (!playing) stopSpeaking();
+    if (wasPlaying.current && !playing) hush();
+    wasPlaying.current = playing;
   }, [playing]);
 
   async function answerIncoming() {

@@ -1,6 +1,7 @@
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { prefetchSpeech, speakThen, stopSpeaking, type SpeechHandle } from "@/lib/basic-phone/audio";
 
 export type LessonTrack = { title: string; text: string; audio: string; image: string; fallbackImage: string };
 
@@ -26,11 +27,6 @@ function sentenceIndex(sentences: string[], time: number, duration: number) {
   return sentences.length - 1;
 }
 
-function kinyarwandaVoice() {
-  const voices = window.speechSynthesis?.getVoices() ?? [];
-  return voices.find((voice) => voice.lang.toLowerCase().startsWith("rw")) ?? voices.find((voice) => voice.lang.toLowerCase().startsWith("sw")) ?? null;
-}
-
 function useLessonTrack(track: LessonTrack) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const sentences = useMemo(() => sentencesOf(track.text), [track.text]);
@@ -40,6 +36,12 @@ function useLessonTrack(track: LessonTrack) {
   const [duration, setDuration] = useState(0);
   const [spoken, setSpoken] = useState(0);
   const spokenRef = useRef(0);
+  const speech = useRef<SpeechHandle | null>(null);
+  const hush = () => {
+    speech.current?.cancel();
+    speech.current = null;
+    stopSpeaking();
+  };
 
   useEffect(() => {
     setFileOk(true);
@@ -48,35 +50,30 @@ function useLessonTrack(track: LessonTrack) {
     setDuration(0);
     setSpoken(0);
     spokenRef.current = 0;
-    window.speechSynthesis?.cancel();
+    hush();
   }, [track.audio, track.text]);
 
-  useEffect(() => () => { window.speechSynthesis?.cancel(); audioRef.current?.pause(); }, []);
+  useEffect(() => () => { hush(); audioRef.current?.pause(); }, []);
 
+  /** No recording for this lesson: its own sentences are read by the AI Kinyarwanda voice (browser voice as fallback). */
   function speakFrom(index: number) {
-    const synth = window.speechSynthesis;
-    if (!synth) return;
-    synth.cancel();
+    hush();
     const sentence = sentences[index];
     if (!sentence) { setPlaying(false); return; }
     spokenRef.current = index;
     setSpoken(index);
-    const utterance = new SpeechSynthesisUtterance(sentence);
-    utterance.lang = "rw-RW";
-    const voice = kinyarwandaVoice();
-    if (voice) utterance.voice = voice;
-    utterance.rate = 0.92;
-    utterance.onend = () => {
+    const following = sentences[index + 1];
+    if (following) prefetchSpeech(following);
+    speech.current = speakThen(sentence, "rw", () => {
       const next = spokenRef.current + 1;
       if (next < sentences.length) speakFrom(next);
       else setPlaying(false);
-    };
-    synth.speak(utterance);
+    });
   }
 
   function toggle() {
     if (!fileOk) {
-      if (playing) { window.speechSynthesis?.cancel(); setPlaying(false); return; }
+      if (playing) { hush(); setPlaying(false); return; }
       const start = spoken >= sentences.length - 1 && !playing ? 0 : spoken;
       setPlaying(true);
       speakFrom(start);
@@ -91,7 +88,7 @@ function useLessonTrack(track: LessonTrack) {
   }
 
   function replay() {
-    window.speechSynthesis?.cancel();
+    hush();
     setSpoken(0);
     spokenRef.current = 0;
     if (!fileOk) { setPlaying(true); speakFrom(0); return; }
