@@ -1,18 +1,13 @@
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { prefetchSpeech, speakThen, stopSpeaking, type SpeechHandle } from "@/lib/basic-phone/audio";
+import { lessonSentences, prefetchSpeech, speakThen, stopSpeaking, type SpeechHandle } from "@/lib/basic-phone/audio";
 
 export type LessonTrack = { title: string; text: string; audio: string; image: string; fallbackImage: string };
 
 function clock(total: number) {
   const safe = Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
-}
-
-function sentencesOf(text: string) {
-  const parts = text.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
-  return parts.length ? parts : [text.trim()];
 }
 
 function sentenceIndex(sentences: string[], time: number, duration: number) {
@@ -29,7 +24,7 @@ function sentenceIndex(sentences: string[], time: number, duration: number) {
 
 function useLessonTrack(track: LessonTrack) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const sentences = useMemo(() => sentencesOf(track.text), [track.text]);
+  const sentences = useMemo(() => lessonSentences(track.text), [track.text]);
   const [fileOk, setFileOk] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
