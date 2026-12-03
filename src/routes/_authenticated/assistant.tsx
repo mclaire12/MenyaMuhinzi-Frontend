@@ -87,9 +87,19 @@ function AssistantPage() {
       const posted = await postMessage(conversationId, question.trim(), search.lesson);
       setText("");
       await qc.invalidateQueries({ queryKey: ["ai-messages", conversationId] });
-      // Poll until the assistant reply lands (worker + free Groq provider).
+
+      // Nest already knows Colab/RAG is down — don't wait minutes for a reply that won't come.
+      if (posted.execution?.providerConfigured === false) {
+        toast.error(
+          posted.execution.message ||
+            "Serivisi ya Colab (RAG) ntabwo yateguwe. / Colab model service is not configured.",
+        );
+        return;
+      }
+
+      // Poll until the assistant reply lands (Nest worker + Colab GPU RAG; cold start can be slow).
       const started = Date.now();
-      while (Date.now() - started < 45_000) {
+      while (Date.now() - started < 180_000) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         const rows = await listMessages(conversationId);
         const hasReply = rows.some(
@@ -224,9 +234,9 @@ function AssistantPage() {
               </div>
             ))}
             {busy && (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
                 <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                Arimo gusubiza…
+                Turimo gushaka igisubizo… bishobora gufata umwanya (GPU).
               </p>
             )}
             <div ref={bottom} />
