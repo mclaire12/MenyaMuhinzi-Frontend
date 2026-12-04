@@ -62,6 +62,15 @@ describe("SpeechEndDetector", () => {
     ).toBe("no-speech@5000");
   });
 
+  it("hears a farmer who starts answering at once (no quiet moment to learn the background)", () => {
+    expect(
+      run([
+        [0.08, 1500],
+        [0.004, 3000],
+      ]),
+    ).toBe("done@2400");
+  });
+
   it("stops a very long answer at the maximum length", () => {
     expect(
       run([

@@ -21,6 +21,15 @@ export function resetSessionApiBackendClientFactory(): void {
   clientFactory = () => createBackendClient();
 }
 
+/**
+ * A basic-phone voice turn transcribes the farmer's recording, then the AI answers, and the
+ * lesson voice is synthesised: together this often takes longer than the default 15 s, which
+ * used to cut the call off. Only these voice endpoints get the longer limit.
+ */
+const VOICE_TIMEOUT_MS = 150_000;
+const isVoicePath = (path: string) =>
+  path === "admin/ivr/simulate" || path.startsWith("admin/ivr/speech");
+
 export async function callSessionApiFromSession(input: {
   method: SessionApiMethod;
   path: string;
@@ -36,6 +45,7 @@ export async function callSessionApiFromSession(input: {
     input.method,
     `${input.path}${sessionApiQueryString(input.query)}`,
     input.method === "GET" || input.method === "DELETE" ? undefined : (input.body ?? {}),
+    isVoicePath(input.path) ? VOICE_TIMEOUT_MS : undefined,
   );
   return stripSensitive(payload);
 }

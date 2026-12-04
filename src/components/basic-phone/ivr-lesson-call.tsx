@@ -39,6 +39,7 @@ import {
   type Recording,
 } from "@/lib/basic-phone/voice";
 import { sessionErrorMessage } from "@/lib/api/session-api";
+import { parseBffError } from "@/lib/auth/parse-bff-error";
 
 const phaseLabel: Record<IvrCallPhase, string> = {
   playing: "Isomo rirakina",
@@ -239,6 +240,19 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
         ]);
         setTurn((value) => value + 1);
       } catch (error) {
+        const status = parseBffError(error).status;
+        if (input.audio && status !== 401 && status !== 403) {
+          // A spoken answer that could not be processed (slow or lost connection) does not
+          // end the call: like a real call, the question is asked again and the farmer
+          // simply answers again by voice.
+          setLog((lines) => [
+            ...lines.slice(0, -1),
+            { who: "farmer", text: "🎤 (ijwi ntiryageze neza)" },
+          ]);
+          setHint("Ntitwumvise neza igisubizo cyawe. Ongera uvuge nyuma y'ikibazo.");
+          setTurn((value) => value + 1);
+          return;
+        }
         ended.current = true;
         onHangUp(sessionErrorMessage(error, "Ihamagara ryahagaze. Ongera ugerageze."));
       } finally {

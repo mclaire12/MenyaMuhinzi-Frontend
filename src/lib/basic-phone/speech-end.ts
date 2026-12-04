@@ -21,6 +21,8 @@ const SPEECH_START_MS = 180;
 /** Background level is learned from the first part of the listening window. */
 const CALIBRATION_MS = 300;
 const MIN_THRESHOLD = 0.012;
+/** Normal speech is louder than this even with noise suppression and gain control on. */
+const MAX_THRESHOLD = 0.05;
 
 export class SpeechEndDetector {
   private elapsed = 0;
@@ -39,7 +41,9 @@ export class SpeechEndDetector {
   }
 
   private get threshold(): number {
-    return Math.max(MIN_THRESHOLD, this.floor * 3);
+    // Capped so a farmer who answers at once (while the background is still being learned)
+    // is not taken for background noise.
+    return Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, this.floor * 3));
   }
 
   /** Adds one loudness sample covering `ms` milliseconds and returns the new state. */

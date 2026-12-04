@@ -65,7 +65,14 @@ export function createBackendClient(options: BackendClientOptions = {}) {
 
   async function request(
     path: string,
-    init: { method: string; body?: unknown; sessionId?: string; accessToken?: string },
+    init: {
+      method: string;
+      body?: unknown;
+      sessionId?: string;
+      accessToken?: string;
+      /** Longer limit for slow calls (e.g. transcribing a farmer's voice answer). */
+      timeoutMs?: number;
+    },
   ): Promise<{ response: Response; payload: unknown }> {
     const env = getServerRuntimeEnv();
     const headers = bffHeaders(init.sessionId);
@@ -77,7 +84,7 @@ export function createBackendClient(options: BackendClientOptions = {}) {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? timeoutMs);
     try {
       const response = await fetchFn(joinUrl(env.apiBaseUrl, path), {
         method: init.method,
@@ -331,11 +338,13 @@ export function createBackendClient(options: BackendClientOptions = {}) {
       method: import("../api/admin-api-routes").AdminApiMethod,
       pathWithQuery: string,
       body?: unknown,
+      callTimeoutMs?: number,
     ): Promise<unknown> {
       const { payload } = await request(pathWithQuery, {
         method,
         accessToken,
         ...(body !== undefined ? { body } : {}),
+        ...(callTimeoutMs !== undefined ? { timeoutMs: callTimeoutMs } : {}),
       });
       return payload ?? null;
     },

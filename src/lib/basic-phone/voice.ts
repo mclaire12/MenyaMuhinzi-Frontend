@@ -123,6 +123,9 @@ export async function listenForSpeech(options: {
     window.AudioContext ??
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const context = new AudioCtx();
+  // Listening starts by itself after a prompt (no click), so the browser may create the
+  // context paused; a paused analyser reads silence and the farmer is never "heard".
+  if (context.state === "suspended") await context.resume().catch(() => undefined);
   const analyser = context.createAnalyser();
   analyser.fftSize = 2048;
   context.createMediaStreamSource(stream).connect(analyser);
