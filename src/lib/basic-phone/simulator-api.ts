@@ -161,6 +161,13 @@ export function synthesizeSpeech(text: string) {
   );
 }
 
+/** Kinyarwanda transcription for smartphone Listen-tab voice questions. */
+export function transcribeSpeech(audioBase64: string, mimeType: string) {
+  return sessionApi<{ text: string }>("POST", "admin/ivr/speech/transcribe", {
+    body: { audioBase64, mimeType },
+  });
+}
+
 /** Spoken assessments kept from IVR calls (admin: any farmer; basic-phone farmer: own). */
 export async function listVoiceQuizAttempts(userId: string): Promise<VoiceQuizAttemptRow[]> {
   return sessionGet<VoiceQuizAttemptRow[]>("admin/ivr/voice-quiz-attempts", { userId });

@@ -73,21 +73,70 @@ export async function recordingToWavBase64(
   }
 }
 
+function mediaRecorderUsable() {
+  return typeof MediaRecorder !== "undefined";
+}
+
+function canRequestMicrophone() {
+  if (typeof window === "undefined" || !window.isSecureContext) return false;
+  if (navigator.mediaDevices?.getUserMedia) return true;
+  const legacy = navigator as Navigator & {
+    getUserMedia?: typeof navigator.mediaDevices.getUserMedia;
+    webkitGetUserMedia?: typeof navigator.mediaDevices.getUserMedia;
+  };
+  return !!(legacy.getUserMedia || legacy.webkitGetUserMedia);
+}
+
 export function recordingSupported() {
-  return (
-    typeof navigator !== "undefined" &&
-    !!navigator.mediaDevices?.getUserMedia &&
-    typeof MediaRecorder !== "undefined"
-  );
+  return canRequestMicrophone() && mediaRecorderUsable();
+}
+
+function recorderMimeType(): string | undefined {
+  if (!mediaRecorderUsable()) return undefined;
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  for (const type of candidates) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return undefined;
+}
+
+function createMediaRecorder(stream: MediaStream) {
+  const mimeType = recorderMimeType();
+  try {
+    return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  } catch {
+    return new MediaRecorder(stream);
+  }
+}
+
+async function getUserMediaStream(): Promise<MediaStream> {
+  const constraints: MediaStreamConstraints = {
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  };
+  if (navigator.mediaDevices?.getUserMedia) {
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
+  const legacy = navigator as Navigator & {
+    getUserMedia?: (
+      c: MediaStreamConstraints,
+      ok: (s: MediaStream) => void,
+      err: (e: unknown) => void,
+    ) => void;
+    webkitGetUserMedia?: (
+      c: MediaStreamConstraints,
+      ok: (s: MediaStream) => void,
+      err: (e: unknown) => void,
+    ) => void;
+  };
+  const fn = legacy.getUserMedia ?? legacy.webkitGetUserMedia;
+  if (!fn) throw new VoiceError("unsupported");
+  return new Promise((resolve, reject) => fn.call(navigator, constraints, resolve, reject));
 }
 
 async function openMicrophone(): Promise<MediaStream> {
-  if (!recordingSupported()) throw new VoiceError("unsupported");
+  if (!canRequestMicrophone() || !mediaRecorderUsable()) throw new VoiceError("unsupported");
   try {
-    // Echo cancellation keeps MenyaMuhinzi's own voice out of the farmer's answer.
-    return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    return await getUserMediaStream();
   } catch (error) {
     const name = error instanceof DOMException ? error.name : "";
     throw new VoiceError(
@@ -135,7 +184,7 @@ export async function listenForSpeech(options: {
     maxMs: options.maxSeconds * 1000,
     noSpeechMs: options.noSpeechSec * 1000,
   });
-  const recorder = new MediaRecorder(stream);
+  const recorder = createMediaRecorder(stream);
   const chunks: Blob[] = [];
   const startedAt = Date.now();
   recorder.ondataavailable = (event) => {
@@ -198,7 +247,7 @@ export async function listenForSpeech(options: {
 /** Microphone permission is requested here, only when the tester starts a recording. */
 export async function startRecording(): Promise<ActiveRecording> {
   const stream = await openMicrophone();
-  const recorder = new MediaRecorder(stream);
+  const recorder = createMediaRecorder(stream);
   const chunks: Blob[] = [];
   const startedAt = Date.now();
   recorder.ondataavailable = (event) => {

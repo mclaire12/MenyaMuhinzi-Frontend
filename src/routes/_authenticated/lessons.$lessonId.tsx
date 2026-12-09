@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Circle, Headphones, LoaderCircle, PlayCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { BazaAssistantButton } from "@/components/farmer/baza-assistant";
 import { LearningFeedback } from "@/components/learning-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -26,6 +27,10 @@ import {
 } from "@/lib/learning";
 import { sessionErrorMessage } from "@/lib/api/session-api";
 import { useAuth } from "@/hooks/use-auth";
+import {
+  setLessonBazaEnhance,
+  type ListenPlaybackHandle,
+} from "@/lib/farmer/lesson-baza-bridge";
 
 export const Route = createFileRoute("/_authenticated/lessons/$lessonId")({
   head: () => ({ meta: [{ title: "Kwiga — MenyaMuhinzi" }, { name: "description", content: "Soma, reba cyangwa wumve isomo." }, { property: "og:title", content: "Kwiga — MenyaMuhinzi" }, { property: "og:description", content: "Iga ubuhinzi bw’imboga ku muvuduko wawe." }, { property: "og:type", content: "article" }, { name: "twitter:card", content: "summary" }] }),
@@ -47,6 +52,23 @@ function LessonPage() {
   const mineState = useQuery(myLearningQuery(uid));
   const { data: mine } = mineState;
   const [saving, setSaving] = useState(false);
+  const [learnTab, setLearnTab] = useState("read");
+  const learnTabRef = useRef(learnTab);
+  learnTabRef.current = learnTab;
+  const listenRef = useRef<ListenPlaybackHandle>(null);
+
+  useEffect(() => {
+    setLessonBazaEnhance((opts) => {
+      if (learnTabRef.current !== "listen" || !listenRef.current) return opts;
+      const wasPlaying = listenRef.current.pauseForBaza();
+      return {
+        ...opts,
+        mode: "voice",
+        resumeLesson: () => listenRef.current?.resumeAfterBaza(wasPlaying),
+      };
+    });
+    return () => setLessonBazaEnhance(null);
+  }, []);
 
   const lessons = course ? allLessons(course) : [];
   const idx = lessons.findIndex((l) => l.id === lessonId);
@@ -131,7 +153,7 @@ function LessonPage() {
       <h1 className="mt-3 text-3xl sm:text-4xl">{title}</h1>
 
       <div className="lesson-layout"><div>
-      <Tabs defaultValue="read">
+      <Tabs value={learnTab} onValueChange={setLearnTab}>
         <TabsList className="grid h-14 w-full grid-cols-3">
           <TabsTrigger value="read" className="h-12 text-base"><BookOpen className="mr-2 size-5" aria-hidden />Soma</TabsTrigger>
           <TabsTrigger value="watch" className="h-12 text-base"><PlayCircle className="mr-2 size-5" aria-hidden />Reba</TabsTrigger>
@@ -156,7 +178,7 @@ function LessonPage() {
           )}
         </TabsContent>
         <TabsContent value="listen" className="space-y-4 pt-4">
-          <AudioStage track={track} />
+          <AudioStage ref={listenRef} track={track} />
         </TabsContent>
       </Tabs>
 
@@ -170,7 +192,7 @@ function LessonPage() {
         {next && (
           <Button asChild size="xl" variant="outline"><Link to="/lessons/$lessonId" params={{ lessonId: next.id }}>Ikurikira <ArrowRight aria-hidden /></Link></Button>
         )}
-        <Button asChild size="xl" variant="outline"><Link to="/assistant" search={{ course: course.id, lesson: lessonId }}>Baza ikibazo</Link></Button>
+        <BazaAssistantButton size="xl" variant="outline" courseId={course.id} lessonId={lessonId} />
       </div>
       </div><aside className="lesson-aside"><p className="eyebrow mb-4">AMASOMO MURI IKI GICE</p><h2 className="mb-5 text-xl">{course.title}</h2><ul className="space-y-2">{lessons.map((l, i) => <li key={l.id}><Link to="/lessons/$lessonId" params={{ lessonId: l.id }} aria-current={l.id === lessonId ? "page" : undefined} className={`flex items-start gap-3 rounded-md p-3 text-sm transition-colors hover:bg-secondary ${l.id === lessonId ? "bg-secondary font-bold text-primary" : "text-muted-foreground"}`}>{mine?.progress.some(p => p.lesson_id === l.id && p.status === "completed") ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0" aria-hidden />}<span><span className="mb-1 block text-xs">Isomo {i + 1}</span>{l.title}</span></Link></li>)}</ul></aside></div>
     </div>

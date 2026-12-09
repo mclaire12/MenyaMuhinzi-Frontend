@@ -15,6 +15,7 @@ import { ThemeProvider, useTheme } from "@/components/theme";
 import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
+import { BazaAssistantProvider } from "@/components/farmer/baza-assistant";
 import { FarmerDock } from "@/components/farmer/dock";
 import { SiteHeader } from "@/components/site-header";
 import appCss from "../styles.css?url";
@@ -156,15 +157,17 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <AuthProvider>
-        <ThemeProvider>
-          <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-4">Jya ku bikubiyemo</a>
-          <SiteHeader />
-          <main id="main-content">
-            <BasicPhoneGate><Outlet /></BasicPhoneGate>
-          </main>
-          <FarmerDock />
-          <ThemedToaster />
-        </ThemeProvider>
+        <BazaAssistantProvider>
+          <ThemeProvider>
+            <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-card focus:p-4">Jya ku bikubiyemo</a>
+            <SiteHeader />
+            <main id="main-content">
+              <BasicPhoneGate><Outlet /></BasicPhoneGate>
+            </main>
+            <FarmerDock />
+            <ThemedToaster />
+          </ThemeProvider>
+        </BazaAssistantProvider>
       </AuthProvider>
     </QueryClientProvider>
   );
