@@ -23,6 +23,7 @@ export class AudioPlayback {
   private timer: ReturnType<typeof setInterval> | null = null;
   private element: HTMLAudioElement | null = null;
   private options: PlaybackOptions;
+  private destroyed = false;
 
   constructor(options: PlaybackOptions) {
     this.options = options;
@@ -49,6 +50,7 @@ export class AudioPlayback {
       this.element.onended = () => options.onEnd();
       // Missing demo WAV → fall back to timed subtitle playback.
       this.element.onerror = () => {
+        if (this.destroyed) return;
         this.element = null;
         this.options.onMediaFallback?.();
         this.playTimer();
@@ -57,7 +59,7 @@ export class AudioPlayback {
   }
 
   private playTimer() {
-    if (this.timer) return;
+    if (this.timer || this.destroyed) return;
     this.timer = setInterval(() => {
       this.position = Math.min(this.options.duration, this.position + 0.25 * this.options.speed);
       this.options.onTick(this.position);
@@ -79,6 +81,8 @@ export class AudioPlayback {
   play() {
     if (this.element) {
       void this.element.play().catch(() => {
+        // A rejected play() after destroy() (or a file that already fell back) changes nothing.
+        if (this.destroyed || !this.element) return;
         this.element = null;
         this.options.onMediaFallback?.();
         this.playTimer();
@@ -109,9 +113,12 @@ export class AudioPlayback {
 
   destroy() {
     this.pause();
+    this.destroyed = true;
     if (this.element) {
       this.element.ontimeupdate = null;
       this.element.onended = null;
+      this.element.onerror = null;
+      this.element.onloadedmetadata = null;
       this.element = null;
     }
   }
@@ -236,6 +243,68 @@ function naturalUrl(text: string): Promise<string> {
 export function prefetchSpeech(text: string) {
   if (!text.trim() || Date.now() < naturalOffUntil) return;
   void naturalUrl(text).catch(() => undefined);
+}
+
+/**
+ * Splits lesson text into the sentences the voice reads one by one. The web "Umva" player
+ * and the basic-phone (IVR) call both use this, so a lesson is voiced with the same clips
+ * (the service caches each sentence's voice) whichever way the farmer learns.
+ */
+export function lessonSentences(text: string): string[] {
+  const parts = text
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [text.trim()];
+}
+
+/**
+ * Reads `text` sentence by sentence with the AI Kinyarwanda voice, exactly like the web
+ * "Umva" player, and calls `onEnd` after the last sentence. Short sentences are voiced
+ * quickly and reliably; a long block in one request is slow and often falls back to the
+ * browser voice, which does not speak Kinyarwanda well.
+ */
+export function speakSentencesThen(
+  text: string,
+  lang: "rw" | "en",
+  onEnd: () => void,
+  /** Text that will be read next (e.g. the next lesson part): its first sentence is prepared early. */
+  upcoming?: string,
+): SpeechHandle {
+  const sentences = lessonSentences(text).filter(Boolean);
+  let index = 0;
+  let done = false;
+  let current: SpeechHandle | null = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    onEnd();
+  };
+  const next = () => {
+    if (done) return;
+    const sentence = sentences[index];
+    if (!sentence) {
+      finish();
+      return;
+    }
+    index += 1;
+    const following = sentences[index] ?? (upcoming ? lessonSentences(upcoming)[0] : undefined);
+    if (following) prefetchSpeech(following);
+    current = speakThen(sentence, lang, next);
+  };
+  next();
+  return {
+    cancel: () => {
+      done = true;
+      current?.cancel();
+    },
+    skip: () => {
+      const wasDone = done;
+      done = true;
+      current?.cancel();
+      if (!wasDone) onEnd();
+    },
+  };
 }
 
 /**

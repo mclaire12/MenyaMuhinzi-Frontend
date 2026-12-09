@@ -25,10 +25,26 @@ type Props = {
    * recording sends it straight away, like speaking on a phone call; typing stays optional.
    */
   onSendVoice?: ((recording: Recording) => void) | undefined;
+  /** When false, stopping a recording only saves it; the farmer taps Ohereza (smartphone Umva tab). */
+  autoSendOnStop?: boolean;
+  variant?: "simulator" | "farmer";
 };
 
 /** Records the farmer's voice with the browser microphone; the tester types what was said (mock transcription). */
-export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onSubmit, onActivity, placeholder, onSendVoice }: Props) {
+export function VoicePanel({
+  title,
+  prompt,
+  samples = [],
+  busy,
+  submitLabel,
+  onSubmit,
+  onActivity,
+  placeholder,
+  onSendVoice,
+  autoSendOnStop = true,
+  variant = "simulator",
+}: Props) {
+  const [micHint, setMicHint] = useState("");
   const [active, setActive] = useState<ActiveRecording | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -45,11 +61,11 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
     try {
       const finished = await current.stop();
       setRecording(finished);
-      if (onSendVoice) onSendVoice(finished);
+      if (onSendVoice && autoSendOnStop) onSendVoice(finished);
     } catch {
       setError(voiceErrors.failed);
     }
-  }, [onSendVoice]);
+  }, [autoSendOnStop, onSendVoice]);
 
   useEffect(() => {
     if (!active) return;
@@ -74,7 +90,11 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
       setSeconds(0);
       setRecording(null);
     } catch (problem) {
-      setError(voiceErrors[problem instanceof VoiceError ? problem.kind : "failed"]);
+      const kind = problem instanceof VoiceError ? problem.kind : "failed";
+      setError(voiceErrors[kind]);
+      if (kind === "unsupported" && typeof window !== "undefined" && !window.isSecureContext) {
+        setMicHint("Mikoro ntishobora gukora kuri HTTP. Fungura urubuga ukoresheje https://.");
+      }
     } finally {
       setStarting(false);
     }
@@ -86,7 +106,10 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
     setSeconds(0);
   }
 
-  const empty = !text.trim();
+  const readyToSend = !!text.trim() || !!recording;
+  const farmerMic = variant === "farmer";
+  const blockMicButton =
+    farmerMic ? starting || busy : starting || busy || !recordingSupported();
 
   return (
     <section className="voice-panel" aria-label={title}>
@@ -96,10 +119,15 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
         {active ? (
           <Button type="button" variant="destructive" onClick={() => void stop()}><Square aria-hidden />Hagarika gufata ({seconds}s)</Button>
         ) : (
-          <Button type="button" onClick={() => void start()} disabled={starting || busy || !recordingSupported()}><Mic aria-hidden />{starting ? "Turasaba mikoro…" : recording ? "Ongera uvuge" : onSendVoice ? "Vuga (kanda, uvuge, uhagarike)" : "Tangira gufata amajwi"}</Button>
+          <Button type="button" onClick={() => void start()} disabled={blockMicButton}><Mic aria-hidden />{starting ? "Turasaba mikoro…" : recording ? "Ongera uvuge" : farmerMic || onSendVoice ? "Vuga (kanda, uvuge, uhagarike)" : "Tangira gufata amajwi"}</Button>
         )}
         {active && <span className="rec-dot" aria-live="polite">Birafata amajwi…</span>}
-        {!recordingSupported() && <span className="sim-note">Gufata amajwi ntibishoboka hano.</span>}
+        {!farmerMic && !recordingSupported() && (
+          <span className="sim-note">Gufata amajwi ntibishoboka hano.</span>
+        )}
+        {farmerMic && !recordingSupported() && typeof window !== "undefined" && !window.isSecureContext && (
+          <span className="sim-note">Mikoro ikora gusa kuri HTTPS. Koresha https:// cyangwa localhost.</span>
+        )}
       </div>
       {recording && (
         <div className="voice-row">
@@ -113,8 +141,15 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
         </div>
       )}
       {error && <p className="voice-error" role="alert">{error}</p>}
+      {micHint && !error && <p className="sim-note">{micHint}</p>}
       <label className="voice-transcript">
-        <span>{onSendVoice ? "Cyangwa wandike (igerageza)" : <>Ibyo umuhinzi yavuze (andika cyangwa ukosore) · <em>mock transcription, nta ASR nyayo</em></>}</span>
+        <span>
+          {variant === "farmer"
+            ? "Cyangwa wandike ikibazo (hitamo kimwe)"
+            : onSendVoice
+              ? "Cyangwa wandike (igerageza)"
+              : <>Ibyo umuhinzi yavuze (andika cyangwa ukosore) · <em>mock transcription, nta ASR nyayo</em></>}
+        </span>
         <textarea rows={2} value={text} onChange={(event) => { onActivity?.(); setText(event.target.value); }} placeholder={placeholder ?? "Andika ikibazo cyangwa igisubizo…"} />
       </label>
       {samples.length > 0 && (
@@ -122,8 +157,19 @@ export function VoicePanel({ title, prompt, samples = [], busy, submitLabel, onS
           {samples.map((sample) => <button key={sample} type="button" onClick={() => { onActivity?.(); setText(sample); }}>{sample}</button>)}
         </div>
       )}
-      {empty && recording && !onSendVoice && <p className="sim-note">Andika ibyo umuhinzi yavuze mbere yo kohereza.</p>}
-      <Button type="button" onClick={() => onSubmit(text, recording)} disabled={busy || empty || !!active}>{busy ? "Biri gutunganywa…" : submitLabel}</Button>
+      {!farmerMic && !text.trim() && recording && !onSendVoice && (
+        <p className="sim-note">Andika ibyo umuhinzi yavuze mbere yo kohereza.</p>
+      )}
+      {farmerMic && recording && !text.trim() && (
+        <p className="sim-note">Wumve ijwi wafashe, hanyuma kanda &quot;{submitLabel}&quot;.</p>
+      )}
+      <Button
+        type="button"
+        onClick={() => onSubmit(text, recording)}
+        disabled={busy || !readyToSend || !!active}
+      >
+        {busy ? "Biri gutunganywa…" : submitLabel}
+      </Button>
     </section>
   );
 }

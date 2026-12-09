@@ -9,7 +9,9 @@ import { sampleQuestions, transcribe } from "@/lib/basic-phone/answers";
 import {
   AudioPlayback,
   lastVoiceSource,
+  lessonSentences,
   prefetchSpeech,
+  speakSentencesThen,
   speakThen,
   stopSpeaking,
   type SpeechHandle,
@@ -37,6 +39,7 @@ import {
   type Recording,
 } from "@/lib/basic-phone/voice";
 import { sessionErrorMessage } from "@/lib/api/session-api";
+import { parseBffError } from "@/lib/auth/parse-bff-error";
 
 const phaseLabel: Record<IvrCallPhase, string> = {
   playing: "Isomo rirakina",
@@ -237,6 +240,19 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
         ]);
         setTurn((value) => value + 1);
       } catch (error) {
+        const status = parseBffError(error).status;
+        if (input.audio && status !== 401 && status !== 403) {
+          // A spoken answer that could not be processed (slow or lost connection) does not
+          // end the call: like a real call, the question is asked again and the farmer
+          // simply answers again by voice.
+          setLog((lines) => [
+            ...lines.slice(0, -1),
+            { who: "farmer", text: "🎤 (ijwi ntiryageze neza)" },
+          ]);
+          setHint("Ntitwumvise neza igisubizo cyawe. Ongera uvuge nyuma y'ikibazo.");
+          setTurn((value) => value + 1);
+          return;
+        }
         ended.current = true;
         onHangUp(sessionErrorMessage(error, "Ihamagara ryahagaze. Ongera ugerageze."));
       } finally {
@@ -270,13 +286,18 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
       const length = known ?? playback.durationSeconds;
       const startAt = Math.max(0, Math.min(length, fraction * length));
       lastSubtitle.current = "";
-      setBrowserVoice(!playback.audioUrl);
+      // Same voice as the web "Umva" tab for this lesson: its stored recording, else the
+      // lesson's own file, else its own text read sentence by sentence by the AI voice.
+      const url = playback.audioUrl || `/media/lessons/${lessonId}.wav`;
+      setBrowserVoice(false);
       setPosition(startAt);
+      const first = timeLessonParts(playback.parts, length)[0];
+      if (first) prefetchSpeech(lessonSentences(first.text)[0] ?? "");
       const next = new AudioPlayback({
         duration: length,
         startAt,
         speed: speedRef.current,
-        url: playback.audioUrl,
+        url,
         onMediaFallback: () => setBrowserVoice(true),
         onDuration: (seconds) => {
           durations.current[lessonId] = seconds;
@@ -392,23 +413,27 @@ export function IvrLessonCall({ phone, first, speed, onHangUp }: Props) {
     return () => clearTimeout(timer);
   }, [countdown, busy]);
 
-  // ---- lessons without a recording: the AI voice reads each part, and the -
-  // ---- lesson moves to the next part when the voice has finished ---------
+  // ---- lessons without a recording: the AI voice reads each part sentence -
+  // ---- by sentence (as on the web "Umva" tab), then moves to the next part -
   useEffect(() => {
     if (!playing || !browserVoice || !currentPart) return;
     const key = `${heardPartIndex}:${currentPart.text}`;
     if (lastSubtitle.current === key) return;
     lastSubtitle.current = key;
     const nextPart = timedParts[heardPartIndex + 1];
-    if (nextPart) prefetchSpeech(nextPart.text);
     player.current?.pause();
     partSpeech.current?.cancel();
-    partSpeech.current = speakThen(currentPart.text, "rw", () => {
-      const current = player.current;
-      if (!current) return;
-      current.seek(nextPart ? nextPart.start : duration);
-      current.play();
-    });
+    partSpeech.current = speakSentencesThen(
+      currentPart.text,
+      "rw",
+      () => {
+        const current = player.current;
+        if (!current) return;
+        current.seek(nextPart ? nextPart.start : duration);
+        current.play();
+      },
+      nextPart?.text,
+    );
   }, [playing, browserVoice, currentPart, heardPartIndex, timedParts, duration]);
 
   // ---- farmer input -------------------------------------------------------

@@ -443,9 +443,9 @@ a.lesson-row:hover { background: var(--secondary); }
  .print-area { border: 0; }
 }
 .farmer-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); }
-.farmer-dock a { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; border-radius: 12px; color: var(--muted-foreground); }
-.farmer-dock a svg { width: 22px; height: 22px; }
-.farmer-dock a.is-on { background: var(--primary); color: var(--primary-foreground); }
+.farmer-dock a, .farmer-dock button { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; border-radius: 12px; color: var(--muted-foreground); background: transparent; border: 0; font: inherit; cursor: pointer; width: 100%; }
+.farmer-dock a svg, .farmer-dock button svg { width: 22px; height: 22px; }
+.farmer-dock a.is-on, .farmer-dock button.is-on { background: var(--primary); color: var(--primary-foreground); }
 body:has(.farmer-dock) main { padding-bottom: 5.5rem; }
 .farmer-page { padding-bottom: 2rem; }
 .farmer-search, .farmer-field input, .farmer-field select, .farmer-ask textarea { width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--card); }
@@ -464,6 +464,7 @@ body:has(.farmer-dock) main { padding-bottom: 5.5rem; }
 .chat-rate { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 main:has(.baza-shell) { padding-bottom: 0; }
 .baza-shell { display: grid; grid-template-columns: 268px minmax(0, 1fr); height: calc(100svh - 5rem - 5.5rem); background: var(--background); }
+.baza-shell-panel { height: 100%; max-height: calc(100dvh - 6.5rem); }
 .baza-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--card); }
 .baza-new { display: flex; align-items: center; gap: 8px; margin: 10px; padding: 10px 12px; border-radius: 10px; text-align: left; }
 .baza-new:hover, .baza-new.is-on { background: var(--muted); }
@@ -496,6 +497,15 @@ main:has(.baza-shell) { padding-bottom: 0; }
 .quiz-review li { display: grid; gap: 4px; padding: 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
 .quiz-review li[data-ok="false"] { border-color: var(--destructive); }
 .lesson-stage { display: grid; gap: 14px; }
+.listen-voice-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.listen-voice-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--muted); font-size: 0.875rem; }
+.listen-voice-status.is-live { background: color-mix(in srgb, var(--primary) 12%, var(--muted)); color: var(--primary); font-weight: 600; }
+.listen-voice-turn { padding: 12px 14px; border-radius: 12px; background: var(--muted); }
+.listen-voice-answer { background: var(--background); border: 1px solid var(--border); }
+.listen-voice-label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted-foreground); }
+.listen-voice-quote { font-size: 0.95rem; line-height: 1.5; }
+.listen-voice-answer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.listen-voice-panel .voice-panel { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); background: var(--card); }
 .lesson-video { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border-radius: 16px; background: #10240f; }
 .lesson-video img { width: 100%; height: 100%; object-fit: cover; transform: scale(1.05); }
 .lesson-video.is-playing img { animation: lesson-pan 24s ease-in-out alternate infinite; }

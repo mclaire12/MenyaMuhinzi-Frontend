@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Circle, Clock, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { BazaAssistantButton } from "@/components/farmer/baza-assistant";
 import { CourseLoading, LearningFeedback } from "@/components/learning-ui";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -227,11 +228,12 @@ function CoursePage() {
                   Gerageza ubumenyi
                 </Link>
               </Button>
-              <Button asChild size="lg" variant="outline" className="w-full">
-                <Link to="/assistant" search={{ course: course.id }}>
-                  Baza ikibazo
-                </Link>
-              </Button>
+              <BazaAssistantButton
+                size="lg"
+                variant="outline"
+                className="w-full"
+                courseId={course.id}
+              />
             </div>
           ) : (
             <Button size="lg" onClick={enroll} className="mt-3 w-full">
