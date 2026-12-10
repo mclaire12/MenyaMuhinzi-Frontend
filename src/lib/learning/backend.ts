@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import {
   publicCatalogue,
+  publicCatalogueCourse,
   sessionApi,
   sessionGet,
   sessionGetAll,
@@ -170,7 +171,22 @@ export function mapCourseSummary(course: AdminCourse, modules: Module[] = []): C
   };
 }
 
-export async function fetchCourseWithModules(courseId: string): Promise<Course> {
+type CatalogueModulePayload = CourseModule & { lessons?: CourseLesson[] };
+
+function mapModulesWithLessons(modules: CatalogueModulePayload[]): Module[] {
+  return [...modules]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((module) => ({
+      id: module.id,
+      title: module.title,
+      sort_order: module.displayOrder,
+      lessons: [...(module.lessons ?? [])]
+        .sort((a, b) => a.displayOrder - b.displayOrder)
+        .map((lesson) => mapLesson(lesson)),
+    }));
+}
+
+async function fetchCourseWithModulesAuthenticated(courseId: string): Promise<Course> {
   const course = await sessionGet<AdminCourse>(`courses/${courseId}`);
   const modules = await sessionGet<CourseModule[]>(`courses/${courseId}/modules`);
   const withLessons: Module[] = [];
@@ -186,6 +202,21 @@ export async function fetchCourseWithModules(courseId: string): Promise<Course> 
     });
   }
   return mapCourseSummary(course, withLessons);
+}
+
+async function fetchCourseWithModulesPublic(courseId: string): Promise<Course> {
+  const detail = await publicCatalogueCourse<AdminCourse & { modules: CatalogueModulePayload[] }>(
+    courseId,
+  );
+  return mapCourseSummary(detail, mapModulesWithLessons(detail.modules ?? []));
+}
+
+export async function fetchCourseWithModules(
+  courseId: string,
+  authenticated: boolean,
+): Promise<Course> {
+  if (authenticated) return fetchCourseWithModulesAuthenticated(courseId);
+  return fetchCourseWithModulesPublic(courseId);
 }
 
 async function listVisibleCourses(authenticated: boolean): Promise<AdminCourse[]> {
@@ -214,11 +245,15 @@ export function coursesQuery(authenticated: boolean) {
   });
 }
 
-export function courseDetailQuery(courseId: string | undefined, enabled: boolean) {
+export function courseDetailQuery(
+  courseId: string | undefined,
+  enabled: boolean,
+  authenticated = true,
+) {
   return queryOptions({
-    queryKey: ["course-detail", courseId] as const,
+    queryKey: ["course-detail", courseId, authenticated ? "auth" : "public"] as const,
     enabled: !!courseId && enabled,
-    queryFn: () => fetchCourseWithModules(courseId!),
+    queryFn: () => fetchCourseWithModules(courseId!, authenticated),
   });
 }
 

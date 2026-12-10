@@ -1,6 +1,14 @@
 import type { ParsedBffError } from "./parse-bff-error";
 
+function isBffConfigError(error: ParsedBffError): boolean {
+  const msg = error.message.toLowerCase();
+  return msg.includes("invalid bff") || msg.includes("bff credentials");
+}
+
 export function loginErrorToast(error: ParsedBffError): string {
+  if (isBffConfigError(error)) {
+    return "Injira ntishobora guhuza na serivisi (MENYA_BFF_SHARED_SECRET cyangwa SITE_ORIGIN kuri Vercel/Render). Nyamuneka reba ibyo.";
+  }
   if (error.code === "unauthorized") {
     return "Email, nimero ya telefoni cyangwa ijambo ry'ibanga si byo.";
   }

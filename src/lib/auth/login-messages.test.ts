@@ -17,4 +17,10 @@ describe("loginErrorToast", () => {
   it("maps service unavailability", () => {
     expect(loginErrorToast({ code: "unavailable", message: "redis" })).toMatch(/Serivisi ntiboneka/i);
   });
+
+  it("does not blame the password when the BFF secret is wrong", () => {
+    expect(
+      loginErrorToast({ code: "unauthorized", message: "Invalid BFF credentials", status: 401 }),
+    ).toMatch(/MENYA_BFF_SHARED_SECRET/i);
+  });
 });

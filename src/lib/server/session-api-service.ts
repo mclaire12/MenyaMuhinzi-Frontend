@@ -62,3 +62,9 @@ export async function callPublicCatalogue(query?: SessionApiQuery): Promise<unkn
     return { data: [], meta: { page: 1, limit: 100, total: 0, totalPages: 0 } };
   }
 }
+
+/** Public platform course with modules and lesson outline (marketing course page). */
+export async function callPublicCatalogueCourse(courseId: string): Promise<unknown> {
+  const payload = await clientFactory().publicGet(`courses/catalogue/${courseId}`);
+  return stripSensitive(payload);
+}

@@ -1,5 +1,9 @@
 import type { SessionApiMethod, SessionApiQuery } from "@/lib/api/session-api-routes";
-import { bffPublicCatalogue, bffSessionApi } from "@/lib/auth/session-api-server-fns";
+import {
+  bffPublicCatalogue,
+  bffPublicCatalogueCourse,
+  bffSessionApi,
+} from "@/lib/auth/session-api-server-fns";
 import { parseBffError } from "@/lib/auth/parse-bff-error";
 
 /** Calls an allow-listed backend endpoint as the signed-in user (through the BFF). */
@@ -44,6 +48,10 @@ export async function publicCatalogue<T>(
   query: { page?: number; limit?: number; search?: string } = {},
 ): Promise<Paginated<T>> {
   return (await bffPublicCatalogue({ data: query })) as Paginated<T>;
+}
+
+export async function publicCatalogueCourse<T>(courseId: string): Promise<T> {
+  return (await bffPublicCatalogueCourse({ data: { courseId } })) as T;
 }
 
 export function sessionErrorMessage(error: unknown, fallback: string): string {

@@ -58,3 +58,15 @@ export const bffPublicCatalogue = createServerFn({ method: "GET" })
     const { callPublicCatalogue } = await import("@/lib/server/session-api-service");
     return (await callPublicCatalogue(data ?? undefined)) as never;
   });
+
+const catalogueCourseSchema = z.object({
+  courseId: z.string().uuid(),
+});
+
+/** Public catalogue course detail (modules + lesson metadata, no session). */
+export const bffPublicCatalogueCourse = createServerFn({ method: "GET" })
+  .validator((data: unknown) => catalogueCourseSchema.parse(data ?? {}))
+  .handler(async ({ data }) => {
+    const { callPublicCatalogueCourse } = await import("@/lib/server/session-api-service");
+    return (await callPublicCatalogueCourse(data.courseId)) as never;
+  });

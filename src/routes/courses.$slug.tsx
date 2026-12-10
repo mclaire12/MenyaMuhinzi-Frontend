@@ -125,7 +125,7 @@ function CoursePage() {
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const detail = useQuery(courseDetailQuery(slug, isAuthenticated || true));
+  const detail = useQuery(courseDetailQuery(slug, !!slug, isAuthenticated));
   const { data: mine } = useQuery(myLearningQuery(user?.id));
   const course = detail.data;
 
