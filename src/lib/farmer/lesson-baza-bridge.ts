@@ -10,6 +10,9 @@ export type ListenPlaybackHandle = {
   resumeAfterBaza: (wasPlaying: boolean) => void;
 };
 
+/** Umva, Reba (scene player or HTML video). */
+export type LessonPlaybackHandle = ListenPlaybackHandle;
+
 type EnhanceOpen = (opts: BazaOpenOptions) => BazaOpenOptions;
 
 let enhanceOpen: EnhanceOpen | null = null;

@@ -2,7 +2,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, CheckCircle2, Phone } from "lucide-react";
 import { Logo } from "@/components/logo";
-import { BackLink } from "@/components/back-link";
 import { Button } from "@/components/ui/button";
 import { CourseCard } from "@/components/course-card";
 import { CourseLoading, LearningFeedback, LearningStat, SectionHeading } from "@/components/learning-ui";
@@ -85,7 +84,6 @@ function Dashboard() {
 
   return (
     <div className="page-width pb-14">
-      <BackLink />
       <div className="page-heading">
         <div>
           <p className="eyebrow mb-3">MURAKAZA NEZA</p>

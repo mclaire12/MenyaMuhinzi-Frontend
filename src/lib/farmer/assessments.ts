@@ -20,11 +20,22 @@ export interface Assessment {
   questions?: AssessmentQuestion[];
 }
 
+export interface AttemptAnswerResult {
+  questionId: string;
+  response: unknown;
+  awardedMarks: number | null;
+  correctAnswer?: unknown;
+  explanation?: string | null;
+}
+
 export interface AttemptResult {
   id: string;
   percentage: number | null;
   passed: boolean | null;
   status: string;
+  score?: number | null;
+  maxScore?: number | null;
+  answers?: AttemptAnswerResult[];
 }
 
 export async function listCourseAssessments(courseId: string) {

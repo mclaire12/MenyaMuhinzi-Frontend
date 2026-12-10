@@ -16,7 +16,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { BazaAssistantProvider } from "@/components/farmer/baza-assistant";
-import { FarmerDock } from "@/components/farmer/dock";
 import { SiteHeader } from "@/components/site-header";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -164,7 +163,6 @@ function RootComponent() {
             <main id="main-content">
               <BasicPhoneGate><Outlet /></BasicPhoneGate>
             </main>
-            <FarmerDock />
             <ThemedToaster />
           </ThemeProvider>
         </BazaAssistantProvider>

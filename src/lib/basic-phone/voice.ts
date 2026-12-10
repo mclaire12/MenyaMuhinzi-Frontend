@@ -1,6 +1,6 @@
 import { rmsOf, SpeechEndDetector } from "@/lib/basic-phone/speech-end";
 
-export type VoiceErrorKind = "unsupported" | "denied" | "no_device" | "failed";
+export type VoiceErrorKind = "unsupported" | "denied" | "no_device" | "failed" | "too_short";
 
 export class VoiceError extends Error {
   kind: VoiceErrorKind;
@@ -18,20 +18,40 @@ export type ActiveRecording = {
 };
 
 export const MAX_RECORDING_SECONDS = 60;
+const MIN_RECORDING_MS = 450;
 
-/**
- * Browsers record WebM/Opus, which speech AI services do not all accept. Decode the
- * recording and re-encode it as 16 kHz mono 16-bit WAV, returned as base64.
- */
-export async function recordingToWavBase64(
-  recording: Recording,
-): Promise<{ base64: string; mimeType: "audio/wav" }> {
+function pcmToWavBuffer(samples: Float32Array, rate: number): ArrayBuffer {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) =>
+    [...value].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  samples.forEach((sample, i) =>
+    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 0x7fff, true),
+  );
+  return buffer;
+}
+
+async function decodeToMono16k(blob: Blob): Promise<Float32Array> {
   const AudioCtx =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const context = new AudioCtx();
   try {
-    const decoded = await context.decodeAudioData(await recording.blob.arrayBuffer());
+    if (context.state === "suspended") await context.resume().catch(() => undefined);
+    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
     const rate = 16000;
     const offline = new OfflineAudioContext(
       1,
@@ -42,35 +62,47 @@ export async function recordingToWavBase64(
     source.buffer = decoded;
     source.connect(offline.destination);
     source.start();
-    const samples = (await offline.startRendering()).getChannelData(0);
-    const buffer = new ArrayBuffer(44 + samples.length * 2);
-    const view = new DataView(buffer);
-    const text = (offset: number, value: string) =>
-      [...value].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
-    text(0, "RIFF");
-    view.setUint32(4, 36 + samples.length * 2, true);
-    text(8, "WAVE");
-    text(12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, rate, true);
-    view.setUint32(28, rate * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true);
-    text(36, "data");
-    view.setUint32(40, samples.length * 2, true);
-    samples.forEach((sample, i) =>
-      view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 0x7fff, true),
-    );
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 0x8000)
-      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return { base64: btoa(binary), mimeType: "audio/wav" };
+    return (await offline.startRendering()).getChannelData(0);
   } finally {
     void context.close();
   }
+}
+
+/** 16 kHz mono WAV blob — plays in every mobile browser preview and suits STT upload. */
+export async function blobToWavBlob(blob: Blob): Promise<Blob> {
+  const samples = await decodeToMono16k(blob);
+  if (!samples.length) throw new VoiceError("failed");
+  return new Blob([pcmToWavBuffer(samples, 16000)], { type: "audio/wav" });
+}
+
+/**
+ * Browsers record WebM/Opus or MP4, which speech AI services do not all accept. Decode the
+ * recording and re-encode it as 16 kHz mono 16-bit WAV, returned as base64.
+ */
+export async function recordingToWavBase64(
+  recording: Recording,
+): Promise<{ base64: string; mimeType: "audio/wav" }> {
+  const wav = await blobToWavBlob(recording.blob);
+  const bytes = new Uint8Array(await wav.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { base64: btoa(binary), mimeType: "audio/wav" };
+}
+
+/** WAV preview URL so farmers hear what was recorded (WebM preview is silent on many phones). */
+export async function withPlayablePreview(
+  blob: Blob,
+  mimeType: string,
+  seconds: number,
+): Promise<Recording> {
+  const wav = await blobToWavBlob(blob);
+  return {
+    blob,
+    mimeType,
+    url: URL.createObjectURL(wav),
+    seconds,
+  };
 }
 
 function mediaRecorderUsable() {
@@ -93,7 +125,11 @@ export function recordingSupported() {
 
 function recorderMimeType(): string | undefined {
   if (!mediaRecorderUsable()) return undefined;
-  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const apple = /iPhone|iPad|iPod/i.test(ua) || /Safari/i.test(ua) && !/Chrome|Chromium|CriOS/i.test(ua);
+  const candidates = apple
+    ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]
+    : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
   for (const type of candidates) {
     if (MediaRecorder.isTypeSupported(type)) return type;
   }
@@ -107,6 +143,42 @@ function createMediaRecorder(stream: MediaStream) {
   } catch {
     return new MediaRecorder(stream);
   }
+}
+
+const RECORD_SLICE_MS = 250;
+
+function assertLiveAudioTrack(stream: MediaStream) {
+  const track = stream.getAudioTracks()[0];
+  if (!track) throw new VoiceError("no_device");
+  track.enabled = true;
+  if (track.readyState === "ended") throw new VoiceError("failed");
+}
+
+/** Flush MediaRecorder chunks reliably before building the playback blob. */
+function finalizeRecorder(recorder: MediaRecorder, chunks: Blob[]): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    if (recorder.state === "inactive") {
+      const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || "audio/webm" });
+      if (blob.size) resolve(blob);
+      else reject(new VoiceError("failed"));
+      return;
+    }
+    recorder.onstop = () => {
+      // Final dataavailable can land after onstop on Safari — wait one tick before sizing the blob.
+      queueMicrotask(() => {
+        const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || "audio/webm" });
+        if (blob.size) resolve(blob);
+        else reject(new VoiceError("failed"));
+      });
+    };
+    recorder.onerror = () => reject(new VoiceError("failed"));
+    try {
+      if (recorder.state === "recording") recorder.requestData();
+    } catch {
+      // Some browsers omit requestData; stop() still emits a final chunk when timeslices are used.
+    }
+    recorder.stop();
+  });
 }
 
 async function getUserMediaStream(): Promise<MediaStream> {
@@ -133,19 +205,30 @@ async function getUserMediaStream(): Promise<MediaStream> {
   return new Promise((resolve, reject) => fn.call(navigator, constraints, resolve, reject));
 }
 
+function mapMediaError(error: unknown): VoiceError {
+  const name = error instanceof DOMException ? error.name : "";
+  return new VoiceError(
+    name === "NotAllowedError" || name === "SecurityError"
+      ? "denied"
+      : name === "NotFoundError" || name === "DevicesNotFoundError"
+        ? "no_device"
+        : "failed",
+  );
+}
+
 async function openMicrophone(): Promise<MediaStream> {
   if (!canRequestMicrophone() || !mediaRecorderUsable()) throw new VoiceError("unsupported");
   try {
     return await getUserMediaStream();
-  } catch (error) {
-    const name = error instanceof DOMException ? error.name : "";
-    throw new VoiceError(
-      name === "NotAllowedError" || name === "SecurityError"
-        ? "denied"
-        : name === "NotFoundError"
-          ? "no_device"
-          : "failed",
-    );
+  } catch (first) {
+    try {
+      if (navigator.mediaDevices?.getUserMedia) {
+        return await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      throw first;
+    } catch (second) {
+      throw mapMediaError(second);
+    }
   }
 }
 
@@ -247,34 +330,45 @@ export async function listenForSpeech(options: {
 /** Microphone permission is requested here, only when the tester starts a recording. */
 export async function startRecording(): Promise<ActiveRecording> {
   const stream = await openMicrophone();
+  assertLiveAudioTrack(stream);
   const recorder = createMediaRecorder(stream);
   const chunks: Blob[] = [];
   const startedAt = Date.now();
   recorder.ondataavailable = (event) => {
-    if (event.data.size) chunks.push(event.data);
+    if (event.data?.size) chunks.push(event.data);
   };
-  recorder.start();
+  // Timesliced recording: without this, many browsers emit no data until stop and sometimes ship an empty blob.
+  recorder.start(RECORD_SLICE_MS);
   const release = () => stream.getTracks().forEach((track) => track.stop());
   return {
     startedAt,
-    stop: () =>
-      new Promise<Recording>((resolve, reject) => {
-        recorder.onstop = () => {
+    stop: () => {
+      if (Date.now() - startedAt < MIN_RECORDING_MS) {
+        release();
+        recorder.state !== "inactive" && recorder.stop();
+        return Promise.reject(new VoiceError("too_short"));
+      }
+      return finalizeRecorder(recorder, chunks)
+        .then(async (blob) => {
           release();
-          const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-          if (!blob.size) {
-            reject(new VoiceError("failed"));
-            return;
+          const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          const mimeType = blob.type || recorder.mimeType || "audio/webm";
+          try {
+            return await withPlayablePreview(blob, mimeType, seconds);
+          } catch {
+            return {
+              blob,
+              url: URL.createObjectURL(blob),
+              seconds,
+              mimeType,
+            };
           }
-          resolve({
-            blob,
-            url: URL.createObjectURL(blob),
-            seconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
-            mimeType: blob.type,
-          });
-        };
-        recorder.stop();
-      }),
+        })
+        .catch((error) => {
+          release();
+          throw error instanceof VoiceError ? error : new VoiceError("failed");
+        });
+    },
     cancel: () => {
       recorder.onstop = release;
       if (recorder.state !== "inactive") recorder.stop();

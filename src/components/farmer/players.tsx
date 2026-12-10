@@ -2,7 +2,8 @@ import { Pause, Play, RotateCcw } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { lessonSentences, prefetchSpeech, speakThen, stopSpeaking, type SpeechHandle } from "@/lib/basic-phone/audio";
-import type { ListenPlaybackHandle } from "@/lib/farmer/lesson-baza-bridge";
+import type { LessonPlaybackHandle } from "@/lib/farmer/lesson-baza-bridge";
+import { sceneIndexForSentence, type VideoScene } from "@/lib/lesson-video-scenes";
 
 export type LessonTrack = { title: string; text: string; audio: string; image: string; fallbackImage: string };
 
@@ -160,17 +161,44 @@ function Controls({ playing, time, duration, onToggle, onReplay, onSeek, seekabl
   );
 }
 
-export function VideoStage({ track }: { track: LessonTrack }) {
+export const VideoStage = forwardRef<
+  LessonPlaybackHandle,
+  { track: LessonTrack; scenes: VideoScene[]; fallbackImage: string }
+>(function VideoStage({ track, scenes, fallbackImage }, ref) {
   const voice = useLessonTrack(track);
-  const [image, setImage] = useState(track.image);
-  useEffect(() => setImage(track.image), [track.image]);
+  const sceneIndex = sceneIndexForSentence(scenes, voice.index);
+  const scene = scenes[sceneIndex];
+  const [image, setImage] = useState(scene?.image ?? track.image);
+  useEffect(() => {
+    const next = scene?.image ?? track.image;
+    setImage(next.startsWith("/") ? next : `/${next}`);
+  }, [scene?.image, track.image]);
   const caption = voice.sentences[voice.index] ?? track.title;
+  useImperativeHandle(ref, () => ({
+    pauseForBaza: () => voice.pauseForBaza(),
+    resumeAfterBaza: (wasPlaying: boolean) => voice.resumeAfterBaza(wasPlaying),
+  }));
+
   return (
     <div className="lesson-stage">
       <div className={voice.playing ? "lesson-video is-playing" : "lesson-video"}>
-        <img src={image} alt="" onError={() => setImage(track.fallbackImage)} />
+        <img
+          src={image.startsWith("/") ? image : `/${image}`}
+          alt=""
+          onError={() => setImage(fallbackImage)}
+        />
         <p className="lesson-caption">{caption}</p>
       </div>
+      {scenes.length > 1 ? (
+        <div className="lesson-scene-dots" aria-hidden>
+          {scenes.map((item, index) => (
+            <span
+              key={item.id}
+              className={index === sceneIndex ? "is-on" : index < sceneIndex ? "is-past" : ""}
+            />
+          ))}
+        </div>
+      ) : null}
       <audio
         ref={voice.audioRef}
         src={track.audio}
@@ -182,12 +210,49 @@ export function VideoStage({ track }: { track: LessonTrack }) {
         onPlay={() => voice.setPlaying(true)}
         onPause={() => voice.setPlaying(false)}
       />
-      <Controls playing={voice.playing} time={voice.fileOk ? voice.time : voice.index} duration={voice.fileOk ? voice.duration : voice.sentences.length} onToggle={voice.toggle} onReplay={voice.replay} onSeek={voice.seek} seekable={voice.fileOk} playLabel="Reba" />
+      <Controls
+        playing={voice.playing}
+        time={voice.fileOk ? voice.time : voice.index}
+        duration={voice.fileOk ? voice.duration : voice.sentences.length}
+        onToggle={voice.toggle}
+        onReplay={voice.replay}
+        onSeek={voice.seek}
+        seekable={voice.fileOk}
+        playLabel="Reba"
+      />
     </div>
   );
-}
+});
 
-export const AudioStage = forwardRef<ListenPlaybackHandle, { track: LessonTrack }>(function AudioStage(
+export const LessonHtmlVideo = forwardRef<LessonPlaybackHandle, { src: string; title: string }>(
+  function LessonHtmlVideo({ src, title }, ref) {
+    const videoRef = useRef<HTMLVideoElement>(null);
+    useImperativeHandle(ref, () => ({
+      pauseForBaza: () => {
+        const video = videoRef.current;
+        const was = !!(video && !video.paused && !video.ended);
+        video?.pause();
+        return was;
+      },
+      resumeAfterBaza: (wasPlaying: boolean) => {
+        if (!wasPlaying) return;
+        void videoRef.current?.play();
+      },
+    }));
+    return (
+      <video
+        ref={videoRef}
+        className="lesson-own-video"
+        src={src}
+        controls
+        preload="metadata"
+        aria-label={title}
+      />
+    );
+  },
+);
+
+export const AudioStage = forwardRef<LessonPlaybackHandle, { track: LessonTrack }>(function AudioStage(
   { track },
   ref,
 ) {

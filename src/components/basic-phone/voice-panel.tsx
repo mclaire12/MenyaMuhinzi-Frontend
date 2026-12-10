@@ -8,6 +8,7 @@ const voiceErrors: Record<VoiceError["kind"], string> = {
   denied: "Wanze ko mikoro ikoreshwa. Yemerere mu igenamiterere rya mudasobwa, cyangwa wandike hasi.",
   no_device: "Nta mikoro ibonetse. Andika ikibazo hasi.",
   failed: "Gufata amajwi byanze. Ongera ugerageze cyangwa wandike.",
+  too_short: "Vuga birebireho ( nibura amasegonda 1 ), hanyuma uhagarike.",
 };
 
 type Props = {
@@ -125,13 +126,16 @@ export function VoicePanel({
         {!farmerMic && !recordingSupported() && (
           <span className="sim-note">Gufata amajwi ntibishoboka hano.</span>
         )}
-        {farmerMic && !recordingSupported() && typeof window !== "undefined" && !window.isSecureContext && (
-          <span className="sim-note">Mikoro ikora gusa kuri HTTPS. Koresha https:// cyangwa localhost.</span>
+        {farmerMic && typeof window !== "undefined" && !window.isSecureContext && (
+          <span className="sim-note">
+            Mikoro ntishobora kuri HTTP nka http://192.168.x.x — porogaramu isaba «secure context». Koresha
+            http://localhost:3000 cyangwa HTTPS (tuzasobanura mu mahugurwa).
+          </span>
         )}
       </div>
       {recording && (
         <div className="voice-row">
-          <audio controls src={recording.url} aria-label="Umva ijwi wafashe" />
+          <audio controls preload="auto" src={recording.url} aria-label="Umva ijwi wafashe" />
           <span className="sim-note">{recording.seconds}s</span>
           {onSendVoice ? (
             <Button type="button" size="sm" onClick={() => onSendVoice(recording)} disabled={busy}>Ohereza ijwi nanone</Button>

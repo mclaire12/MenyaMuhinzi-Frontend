@@ -13,6 +13,7 @@ import {
   questionPrompt,
   startAttempt,
   submitAttempt,
+  type AttemptResult,
 } from "@/lib/farmer/assessments";
 import { sessionErrorMessage } from "@/lib/api/session-api";
 
@@ -36,7 +37,7 @@ function QuizPage() {
 
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [score, setScore] = useState<number | null>(null);
+  const [result, setResult] = useState<AttemptResult | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (courseState.isLoading || mineState.isLoading || assessmentsState.isLoading) {
@@ -94,8 +95,8 @@ function QuizPage() {
         }
         return { questionId: question.id, selectedOptionId: raw };
       });
-      const result = await submitAttempt(attempt.id, payload);
-      setScore(result.percentage ?? 0);
+      const submitted = await submitAttempt(attempt.id, payload);
+      setResult(submitted);
       toast.success("Ibisubizo byoherejwe.");
     } catch (error) {
       toast.error(sessionErrorMessage(error, "Ntibishoboye kohereza ibisubizo."));
@@ -127,14 +128,38 @@ function QuizPage() {
         <LearningFeedback title="Nta bibazo" text="Iri somo ntirifite isuzumabumenyi." />
       ) : detailState.isLoading ? (
         <p role="status">Birimo gufunguka…</p>
-      ) : score !== null ? (
+      ) : result ? (
         <section className="quiz-result">
-          <p className="text-5xl font-bold text-primary">{score}%</p>
-          <p>{score >= 70 ? "Wakoze neza." : "Ongera usome amasomo, hanyuma wongere."}</p>
+          <p className="text-5xl font-bold text-primary">{result.percentage ?? 0}%</p>
+          <p>
+            {result.passed
+              ? "Wakoze neza — watsinze isuzumabumenyi."
+              : result.passed === false
+                ? "Ongera usome amasomo, hanyuma wongere."
+                : "Ibisubizo byawe birimo gusuzumwa."}
+          </p>
+          {result.answers?.length ? (
+            <ul className="quiz-review">
+              {questions.map((question) => {
+                const row = result.answers!.find((item) => item.questionId === question.id);
+                const picked = (question.options ?? []).find((item) => item.id === row?.response);
+                const correct = (question.options ?? []).find((item) => item.id === row?.correctAnswer);
+                const ok = (row?.awardedMarks ?? 0) > 0;
+                return (
+                  <li key={question.id} data-ok={ok ? "true" : "false"}>
+                    <strong>{questionPrompt(question)}</strong>
+                    <span>Wahisemo: {picked?.text ?? "—"}</span>
+                    {!ok ? <span>Ukuri: {correct?.text ?? "—"}</span> : null}
+                    {row?.explanation ? <span>{row.explanation}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           <Button
             size="xl"
             onClick={() => {
-              setScore(null);
+              setResult(null);
               setAnswers({});
               setStep(0);
             }}

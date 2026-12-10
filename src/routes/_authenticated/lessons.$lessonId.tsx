@@ -8,7 +8,12 @@ import { BazaAssistantButton } from "@/components/farmer/baza-assistant";
 import { LearningFeedback } from "@/components/learning-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AudioStage, VideoStage, type LessonTrack } from "@/components/farmer/players";
+import { AudioStage, LessonHtmlVideo, VideoStage, type LessonTrack } from "@/components/farmer/players";
+import {
+  buildVideoScenesFromLesson,
+  enrichVideoScenesForSpeech,
+  parseVideoScenesFromResources,
+} from "@/lib/lesson-video-scenes";
 import { LessonContent } from "@/components/farmer/lesson-content";
 import { lessonSpeechText } from "@/lib/lesson-format";
 
@@ -29,7 +34,7 @@ import { sessionErrorMessage } from "@/lib/api/session-api";
 import { useAuth } from "@/hooks/use-auth";
 import {
   setLessonBazaEnhance,
-  type ListenPlaybackHandle,
+  type LessonPlaybackHandle,
 } from "@/lib/farmer/lesson-baza-bridge";
 
 export const Route = createFileRoute("/_authenticated/lessons/$lessonId")({
@@ -55,17 +60,28 @@ function LessonPage() {
   const [learnTab, setLearnTab] = useState("read");
   const learnTabRef = useRef(learnTab);
   learnTabRef.current = learnTab;
-  const listenRef = useRef<ListenPlaybackHandle>(null);
+  const listenRef = useRef<LessonPlaybackHandle>(null);
+  const watchRef = useRef<LessonPlaybackHandle>(null);
 
   useEffect(() => {
     setLessonBazaEnhance((opts) => {
-      if (learnTabRef.current !== "listen" || !listenRef.current) return opts;
-      const wasPlaying = listenRef.current.pauseForBaza();
-      return {
-        ...opts,
-        mode: "voice",
-        resumeLesson: () => listenRef.current?.resumeAfterBaza(wasPlaying),
-      };
+      if (learnTabRef.current === "listen" && listenRef.current) {
+        const wasPlaying = listenRef.current.pauseForBaza();
+        return {
+          ...opts,
+          mode: "voice",
+          resumeLesson: () => listenRef.current?.resumeAfterBaza(wasPlaying),
+        };
+      }
+      if (learnTabRef.current === "watch" && watchRef.current) {
+        const wasPlaying = watchRef.current.pauseForBaza();
+        return {
+          ...opts,
+          mode: "chat",
+          resumeLesson: () => watchRef.current?.resumeAfterBaza(wasPlaying),
+        };
+      }
+      return opts;
     });
     return () => setLessonBazaEnhance(null);
   }, []);
@@ -146,6 +162,44 @@ function LessonPage() {
     fallbackImage: `/media/lessons/${crop}-m1-l1.jpg`,
   };
 
+  let moduleIndex = 0;
+  let lessonIndexInModule = idx;
+  for (const [mi, mod] of course.course_modules.entries()) {
+    const li = mod.lessons.findIndex((l) => l.id === lessonId);
+    if (li >= 0) {
+      moduleIndex = mi;
+      lessonIndexInModule = li;
+      break;
+    }
+  }
+
+  const storedScenes = parseVideoScenesFromResources(
+    resources.map((item) => ({
+      title: item.title,
+      description: (item as { description?: string | null }).description ?? null,
+      mimeType: (item as { mimeType?: string | null }).mimeType ?? null,
+    })),
+  );
+  const rawVideoScenes =
+    storedScenes?.map((scene) => ({
+      ...scene,
+      image: mediaUrl(scene.image.replace(/^\//, "")) ?? scene.image,
+    })) ??
+    buildVideoScenesFromLesson({
+      lessonId,
+      lessonTitle: title,
+      body,
+      cropSlug: crop,
+      moduleIndex,
+      lessonIndex: lessonIndexInModule,
+      speechText: track.text,
+      extraImages: resources
+        .filter((item) => item.resourceType === "IMAGE")
+        .map((item) => mediaUrl(item.contentRef))
+        .filter((value): value is string => !!value),
+    });
+  const videoScenes = enrichVideoScenesForSpeech(rawVideoScenes, track.text, body);
+
   return (
     <div className="lesson-page">
       <Button asChild variant="link" className="px-0"><Link to="/courses/$slug" params={{ slug: course.slug }}><ArrowLeft aria-hidden />{course.title}</Link></Button>
@@ -172,9 +226,14 @@ function LessonPage() {
         </TabsContent>
         <TabsContent value="watch" className="pt-4">
           {ownVideo ? (
-            <video className="lesson-own-video" src={ownVideo} controls preload="metadata" aria-label={title} />
+            <LessonHtmlVideo ref={watchRef} src={ownVideo} title={title} />
           ) : (
-            <VideoStage track={track} />
+            <VideoStage
+              ref={watchRef}
+              track={track}
+              scenes={videoScenes}
+              fallbackImage={track.fallbackImage}
+            />
           )}
         </TabsContent>
         <TabsContent value="listen" className="space-y-4 pt-4">

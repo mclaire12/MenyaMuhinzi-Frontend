@@ -442,11 +442,40 @@ a.lesson-row:hover { background: var(--secondary); }
  .admin-main { padding: 0; }
  .print-area { border: 0; }
 }
-.farmer-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); }
-.farmer-dock a, .farmer-dock button { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; border-radius: 12px; color: var(--muted-foreground); background: transparent; border: 0; font: inherit; cursor: pointer; width: 100%; }
-.farmer-dock a svg, .farmer-dock button svg { width: 22px; height: 22px; }
-.farmer-dock a.is-on, .farmer-dock button.is-on { background: var(--primary); color: var(--primary-foreground); }
-body:has(.farmer-dock) main { padding-bottom: 5.5rem; }
+.site-header-farmer { border-bottom-color: color-mix(in oklch, var(--border) 80%, var(--primary) 20%); }
+.farmer-app-bar-wrap { padding-block: 10px; }
+.farmer-app-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; }
+@media (min-width: 768px) { .farmer-app-bar { grid-template-columns: auto 1fr auto; } }
+.farmer-app-bar-start, .farmer-app-bar-end { display: flex; align-items: center; gap: 6px; }
+.farmer-app-bar-end { justify-content: flex-end; }
+.farmer-app-brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: inherit; }
+.farmer-app-brand .brand-mark { width: 36px; height: 36px; }
+.farmer-app-brand-text { display: none; font-family: var(--font-display); font-weight: var(--font-weight-semibold); font-size: var(--text-lg); }
+@media (min-width: 480px) { .farmer-app-brand-text { display: inline; } }
+.farmer-app-title { margin: 0; text-align: center; font-family: var(--font-display); font-size: var(--text-lg); font-weight: var(--font-weight-semibold); letter-spacing: var(--tracking-tight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 768px) { .farmer-app-title { display: none; } }
+.farmer-nav-segment { justify-self: center; display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: color-mix(in oklch, var(--secondary) 88%, var(--card)); border: 1px solid var(--border); }
+.farmer-nav-segment a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--font-weight-semibold); transition: background 160ms, color 160ms, box-shadow 160ms; }
+.farmer-nav-segment a:hover { color: var(--foreground); }
+.farmer-nav-segment a.is-on { background: var(--card); color: var(--primary); box-shadow: 0 2px 10px oklch(0.26 0.03 154 / 0.12); }
+.farmer-nav-segment svg { width: 16px; height: 16px; }
+.farmer-baza-cta { gap: 6px; background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.farmer-baza-cta:hover { background: color-mix(in oklch, var(--primary) 88%, black); }
+.farmer-baza-cta.is-on { box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 35%, transparent); }
+.farmer-menu-sheet { display: grid; grid-template-rows: auto 1fr auto; }
+.farmer-menu-head { padding: 24px 20px 12px; border-bottom: 1px solid var(--border); }
+.farmer-menu-list { display: grid; padding: 8px 10px; }
+.farmer-menu-list a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 14px 12px; border-radius: 14px; color: inherit; transition: background 140ms; }
+.farmer-menu-list a:hover { background: var(--secondary); }
+.farmer-menu-list a.is-on { background: color-mix(in oklch, var(--primary) 12%, var(--card)); color: var(--primary); }
+.farmer-menu-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--secondary); color: var(--primary); }
+.farmer-menu-list a.is-on .farmer-menu-icon { background: var(--primary); color: var(--primary-foreground); }
+.farmer-menu-copy { display: grid; gap: 2px; min-width: 0; text-align: left; }
+.farmer-menu-copy b { font-size: var(--text-base); }
+.farmer-menu-copy small { font-size: var(--text-xs); color: var(--muted-foreground); font-weight: var(--font-weight-normal); }
+.farmer-menu-list a.is-on .farmer-menu-copy small { color: color-mix(in oklch, var(--primary) 55%, var(--muted-foreground)); }
+.farmer-menu-chevron { width: 18px; height: 18px; color: var(--muted-foreground); }
+.farmer-menu-foot { padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
 .farmer-page { padding-bottom: 2rem; }
 .farmer-search, .farmer-field input, .farmer-field select, .farmer-ask textarea { width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--card); }
 .farmer-search { margin-bottom: 12px; }
@@ -509,6 +538,10 @@ main:has(.baza-shell) { padding-bottom: 0; }
 .lesson-video { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border-radius: 16px; background: #10240f; }
 .lesson-video img { width: 100%; height: 100%; object-fit: cover; transform: scale(1.05); }
 .lesson-video.is-playing img { animation: lesson-pan 24s ease-in-out alternate infinite; }
+.lesson-scene-dots { display: flex; justify-content: center; gap: 6px; margin-top: -4px; }
+.lesson-scene-dots span { width: 9px; height: 9px; border-radius: 999px; background: var(--muted); }
+.lesson-scene-dots span.is-past { background: color-mix(in srgb, var(--primary) 55%, var(--muted)); }
+.lesson-scene-dots span.is-on { background: var(--primary); transform: scale(1.15); }
 @keyframes lesson-pan { to { transform: scale(1.16) translate3d(-2%, -1%, 0); } }
 .lesson-caption { position: absolute; left: 16px; right: 16px; bottom: 16px; margin: 0; padding: 12px 16px; border-radius: 12px; background: oklch(0.16 0.02 150 / 0.88); color: white; text-align: center; }
 .lesson-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -618,7 +651,7 @@ main:has(.baza-shell) { padding-bottom: 0; }
 @media (max-width: 700px) { .phone-stage { grid-template-columns: 1fr; justify-items: center; } .phone-tools { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } .course-card:hover { transform: none; } }
 
-.eyebrow, .status-pill, .crop-tag, .ai-tag, .type-pill, .follow-pill, .farmer-dock a, .admin-side-label, .photo-caption {
+.eyebrow, .status-pill, .crop-tag, .ai-tag, .type-pill, .follow-pill, .farmer-nav-segment a, .farmer-menu-copy b, .admin-side-label, .photo-caption {
  font-family: var(--font-sans); font-size: var(--text-xs); font-weight: var(--font-weight-bold); line-height: 1.4; letter-spacing: var(--tracking-wide);
 }
 .brand { font-family: var(--font-display); font-size: var(--text-xl); font-weight: var(--font-weight-semibold); line-height: var(--leading-tight); letter-spacing: var(--tracking-normal); }
